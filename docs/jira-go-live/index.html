@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>bot 只進了一個 space，為什麼還是管理員</title>
-<meta name="claude:search" content="繁體中文技術文章，記錄把一支用 Atlassian Jira Chat SDK adapter 寫的機器人接上真的 Jira 時遇到的三個問題：adapter 因為 bot 帳號有 Administer projects 而拒絕啟動、WebHook 沒有勾事件、回答裡出現英文狀態值。內容有原因、排查步驟、修改前後的真實 Jira 畫面截圖、驗證方式與檢查清單。長篇文章版面，含一張手繪 SVG 圖與多張截圖。">
+<title>Atlassian 官方的 Jira adapter：讓 Chat SDK 的 bot 在工單裡回話</title>
+<meta name="claude:search" content="繁體中文技術文章，介紹 Atlassian 在 2026 年 12 月發布的官方 Jira adapter for Vercel Chat SDK（@atlassian/jira-chat-sdk-adapter 1.0.0）：它怎麼把 Jira 對應到 Chat SDK、1.0.0 有哪些功能、安全設計，並附一個完整的實作範例 helper-bot（在工單留言 @ 它就回答修正上線了沒），含程式碼、設定步驟、真實的 Jira 畫面截圖與實作時遇到的三個問題。長篇文章版面，含手繪 SVG 圖與截圖。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@700;900&family=Noto+Sans+TC:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
@@ -173,297 +173,342 @@ footer{margin-top:72px;padding-top:24px;border-top:1px solid var(--line);font-si
 <main>
 
 <header>
-  <p class="kicker">JIRA CHAT SDK ADAPTER · 上線排查筆記</p>
-  <h1>bot 只進了一個 space，<br>為什麼還是<span class="hj">管理員</span></h1>
-  <p class="lead">程式寫完、測試全過、金鑰都設好，機器人在 Jira 上卻一句話也不回。這篇記錄把它接上真的 Jira 那一晚遇到的三個問題，以及每一個是怎麼找到、怎麼改、怎麼確認改好的。</p>
-  <p class="lead">機器人本身怎麼寫，寫在另一篇〈一支 bot，Jira 與 Slack 都叫得動〉。這篇只講上線。</p>
-  <div class="meta"><span>套件：@atlassian/jira-chat-sdk-adapter 1.0.0</span><span>Jira Cloud · company-managed space</span><span>2026-12-30</span></div>
+  <p class="kicker">VERCEL CHAT SDK · JIRA ADAPTER 1.0.0</p>
+  <h1>Atlassian 官方的 Jira adapter：<br>讓 Chat SDK 的 bot 在<span class="hj">工單裡</span>回話</h1>
+  <p class="lead">2026 年 12 月 24 日，Atlassian 發布了給 Vercel Chat SDK 用的官方 Jira adapter。裝上它，原本只在 Slack 回話的 bot，也能在 Jira 工單的留言裡被 @ 到並回答，而且處理訊息的程式不用另外寫一份。</p>
+  <p class="lead">這篇前半介紹這個 adapter 是什麼、怎麼運作；後半用一支實際做出來、已經在真的 Jira 站台上回話的 bot 當範例，把程式、設定與畫面都攤開來看。</p>
+  <div class="meta"><span>套件：@atlassian/jira-chat-sdk-adapter 1.0.0</span><span>MIT 授權 · 開源</span><span>寫於 2026-12-30</span></div>
 
   <div class="three">
-    <div><p class="n" style="color:var(--bad)">問題 1</p><b>adapter 拒絕啟動</b><p>webhook 路由回 500。bot 帳號在別的 space 被算成管理員。</p></div>
-    <div><p class="n" style="color:var(--jira)">問題 2</p><b>WebHook 什麼都沒送</b><p>WebHook 是啟用的，但一個事件都沒勾。</p></div>
-    <div><p class="n" style="color:var(--shared)">問題 3</p><b>回答夾了英文</b><p>bot 回話了，但其中一則結尾是「狀態：scheduled」。</p></div>
+    <div><p class="n" style="color:var(--jira)">前半</p><b>介紹 adapter</b><p>它解決什麼、Jira 怎麼對應到 Chat SDK、1.0.0 有什麼、安全上做了什麼。</p></div>
+    <div><p class="n" style="color:var(--shared)">後半</p><b>實作範例</b><p>helper：在工單留言 @ 它，它回答「這個修正上線了沒」。</p></div>
+    <div><p class="n" style="color:var(--bad)">最後</p><b>實作時遇到的事</b><p>文件沒特別提醒、接上真的站台才會碰到的三個問題。</p></div>
   </div>
 </header>
 
-<section id="symptom">
-  <p class="kicker">01 · 現象</p>
-  <h2>webhook 路由回 500</h2>
+<section id="what">
+  <p class="kicker">01 · 這是什麼</p>
+  <h2>一套 API，多一個平台</h2>
   <div class="prose">
-    <p>這支 bot 叫 helper，部署在 Vercel。Jira 的系統 WebHook 會把留言事件送到 <code>/api/webhooks/jira</code>，由 Atlassian 官方的 Jira adapter 驗簽章、轉成訊息，再交給程式。</p>
-    <p>對這條路由送任何請求，回來的都是 500。adapter 丟出的錯誤是：</p>
-  </div>
-  <div class="log">BotAccountError: The bot account has Administer projects on at least one project.
-The adapter refuses to run with admin rights: a prompt-injected comment could use them.
-Remove admin rights and grant the project permissions needed for the bot's comment operations.</div>
-  <p class="note" style="max-width:46em">訊息文字取自 adapter 1.0.0 的原始碼，為了好讀分成三行。</p>
-  <div class="prose">
-    <p>adapter 啟動時會檢查 bot 帳號的權限。帳號有 <em>Administer Jira</em> 或 <em>Administer projects</em>，它就不啟動，而且這個檢查不能關。理由寫在訊息裡：有人可以在留言裡埋指令去誘導模型，bot 帳號若有管理權限，就可能被拿去用。</p>
-    <p>奇怪的是，helper 是一個新建的 service account，只被加進示範用的那一個 space，角色是一般成員（Member）。照設定看，它不該是任何地方的管理員。</p>
+    <p>Vercel 的 Chat SDK 做的事情是：你寫一次「被 @ 的時候要做什麼」，它幫你接到各個聊天平台。每個平台由一個 adapter 負責，adapter 處理那個平台特有的事，像是驗證 webhook、解析訊息格式、把回覆送回去。</p>
+    <p>這次多出來的是 Jira。套件叫 <code>@atlassian/jira-chat-sdk-adapter</code>，由 Atlassian 自己開發與維護，MIT 授權。Atlassian 在發布文章裡提到，它是從社群作者 Kyle Kincer 的 <code>chat-adapter-jira</code> 出發做成的。</p>
+    <p>對已經有 Chat SDK bot 的團隊來說，這代表加一個 adapter、設幾個環境變數，bot 就多了一個能回話的地方。對還沒有 bot 的團隊來說，這是一條把 AI agent 放進 Jira 工單留言的官方路徑，不用自己處理 webhook 簽章與 Jira 的文件格式。</p>
   </div>
 </section>
 
-<section id="why">
-  <p class="kicker">02 · 原因</p>
-  <h2>檢查看的是整個站台，不是 bot 所在的 space</h2>
-  <figure>
+<section id="how">
+  <p class="kicker">02 · 怎麼運作</p>
+  <h2>Jira 的東西怎麼對應到 Chat SDK</h2>
+  <div class="prose">
+    <p>Chat SDK 的世界裡只有幾個概念：頻道、對話串、訊息。adapter 的工作就是把 Jira 的東西對上去。</p>
+  </div>
+  <div class="tw"><table>
+    <tr><th>Jira</th><th>Chat SDK</th><th>實際的意思</th></tr>
+    <tr><td>工單（issue）</td><td>thread</td><td>一張工單就是一個對話串</td></tr>
+    <tr><td>留言（comment）</td><td>message</td><td>工單上的每則留言是一則訊息</td></tr>
+    <tr><td>專案（project / space）</td><td>channel</td><td>bot 可以列出裡面的工單</td></tr>
+    <tr><td>在留言裡 @ bot</td><td><code>onNewMention</code></td><td>你寫的 handler 被呼叫</td></tr>
+    <tr><td>訂閱後，同一張工單的後續留言</td><td><code>onSubscribedMessage</code></td><td>追問不用再 @</td></tr>
+    <tr><td>bot 的回覆</td><td><code>thread.post()</code></td><td>變成一則真的 Jira 留言</td></tr>
+  </table></div>
+
+  <figure style="margin-top:32px">
     <div class="scroll">
-    <svg viewBox="0 0 920 330" role="img" aria-label="示意圖：bot 帳號只被加進示範 space，角色是 Member，在那裡不是管理員。但站台上另外兩個 space 的權限方案把 Administer Projects 授權給 Any logged in user，所以 bot 在那兩個 space 也是管理員。adapter 檢查整個站台，只要有一個 space 讓 bot 有管理權限就拒絕啟動。">
+    <svg viewBox="0 0 920 300" role="img" aria-label="流程圖：有人在 Jira 工單留言並 @ bot，Jira 的 WebHook 把 Comment created 事件送到你的 HTTP 路由，路由交給 Jira adapter。adapter 驗證 HMAC 簽章，並以 bot 的身分重新讀一次留言，然後呼叫你的 handler。handler 產生回答後呼叫 thread.post，adapter 把 Markdown 轉成 Atlassian Document Format，寫回 Jira 成為一則留言。">
       <defs>
-        <marker id="g1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="fh"/></marker>
-        <marker id="g2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="fb"/></marker>
-        <marker id="g3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="ff"/></marker>
+        <marker id="f1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="ff"/></marker>
+        <marker id="f2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="fh"/></marker>
       </defs>
-      <rect class="bx" x="16" y="130" width="150" height="70" rx="8" stroke-width="2"/>
-      <text class="t" x="91" y="160" text-anchor="middle">helper</text>
-      <text class="s" x="91" y="179" text-anchor="middle">service account</text>
+      <rect class="bx" x="16" y="40" width="170" height="70" rx="8" stroke-width="2"/>
+      <text class="t" x="101" y="70" text-anchor="middle">Jira 工單留言</text>
+      <text class="s" x="101" y="90" text-anchor="middle">有人 @ bot</text>
 
-      <rect class="grp" x="226" y="16" width="400" height="298" rx="12"/>
-      <text class="g" x="242" y="38">同一個 JIRA 站台</text>
+      <rect class="grp" x="250" y="16" width="420" height="268" rx="12"/>
+      <text class="g" x="266" y="38">你部署的服務</text>
 
-      <rect class="bh" x="246" y="52" width="360" height="68" rx="6"/>
-      <text class="t fh" x="262" y="78">示範 space</text>
-      <text class="s" x="262" y="98">helper 被加進來，角色 Member → 不是管理員</text>
+      <rect class="bx" x="270" y="52" width="170" height="46" rx="6"/>
+      <text class="t" x="355" y="80" text-anchor="middle">HTTP 路由</text>
 
-      <rect class="bb" x="246" y="136" width="360" height="68" rx="6"/>
-      <text class="t fb" x="262" y="162">別的 space A</text>
-      <text class="s" x="262" y="182">Administer Projects 授權給 Any logged in user</text>
+      <rect class="bh" x="270" y="126" width="170" height="130" rx="6"/>
+      <text class="t fh" x="355" y="150" text-anchor="middle">Jira adapter</text>
+      <text class="s" x="355" y="174" text-anchor="middle">驗 HMAC 簽章</text>
+      <text class="s" x="355" y="194" text-anchor="middle">以 bot 身分重讀留言</text>
+      <text class="s" x="355" y="214" text-anchor="middle">Markdown → ADF</text>
+      <text class="s" x="355" y="234" text-anchor="middle">寫回留言</text>
 
-      <rect class="bb" x="246" y="220" width="360" height="68" rx="6"/>
-      <text class="t fb" x="262" y="246">別的 space B</text>
-      <text class="s" x="262" y="266">Administer Projects 授權給 Any logged in user</text>
+      <rect class="bx" x="490" y="126" width="160" height="130" rx="6"/>
+      <text class="t" x="570" y="150" text-anchor="middle">你的 handler</text>
+      <text class="s" x="570" y="174" text-anchor="middle">onNewMention</text>
+      <text class="s" x="570" y="194" text-anchor="middle">onSubscribedMessage</text>
+      <text class="s" x="570" y="224" text-anchor="middle">thread.post(...)</text>
 
-      <line class="lh" x1="166" y1="150" x2="244" y2="92" marker-end="url(#g1)"/>
-      <text class="a" x="176" y="108">加入</text>
-      <line class="lb dash" x1="166" y1="170" x2="244" y2="170" marker-end="url(#g2)"/>
-      <line class="lb dash" x1="166" y1="186" x2="244" y2="250" marker-end="url(#g2)"/>
-      <text class="a" x="91" y="224" text-anchor="middle">沒加入，但能登入</text>
+      <rect class="bx" x="734" y="150" width="170" height="80" rx="8"/>
+      <text class="t" x="819" y="182" text-anchor="middle">你的邏輯</text>
+      <text class="s" x="819" y="202" text-anchor="middle">模型、工具、內部系統</text>
 
-      <rect class="bx" x="700" y="110" width="204" height="110" rx="8" stroke-width="2"/>
-      <text class="t" x="802" y="138" text-anchor="middle">Jira adapter 的啟動檢查</text>
-      <text class="s" x="802" y="160" text-anchor="middle">bot 在站台上任何一個</text>
-      <text class="s" x="802" y="177" text-anchor="middle">space 有管理權限？</text>
-      <text class="t fb" x="802" y="203" text-anchor="middle">有 → 拒絕啟動</text>
-      <line class="ln" x1="626" y1="165" x2="698" y2="165" marker-end="url(#g3)"/>
-      <text class="a" x="662" y="157" text-anchor="middle">查全部</text>
+      <line class="ln" x1="186" y1="68" x2="268" y2="72" marker-end="url(#f1)"/>
+      <text class="a" x="226" y="60" text-anchor="middle">WebHook</text>
+      <line class="ln" x1="355" y1="98" x2="355" y2="124" marker-end="url(#f1)"/>
+      <line class="ln" x1="440" y1="170" x2="488" y2="170" marker-end="url(#f1)"/>
+      <line class="lh" x1="490" y1="222" x2="442" y2="222" marker-end="url(#f2)"/>
+      <line class="ln" x1="650" y1="180" x2="732" y2="180" marker-end="url(#f1)"/>
+      <line class="lh" x1="734" y1="206" x2="652" y2="206" marker-end="url(#f2)"/>
+      <path class="lh" d="M270 236 L101 236 L101 112" fill="none" marker-end="url(#f2)"/>
+      <text class="a" x="186" y="228" text-anchor="middle">新的留言</text>
     </svg>
     </div>
-    <figcaption>實線是有人明確做的設定，虛線是沒有人做、卻自動成立的權限。紅色的兩個 space 跟這支 bot 完全無關，但 adapter 的檢查不分 space。</figcaption>
+    <figcaption>深色箭頭是進來的路，綠色箭頭是回去的路。中間綠色那一格是 adapter 幫你做掉的事；你要寫的只有右邊兩格。</figcaption>
   </figure>
 
   <div class="prose" style="margin-top:28px">
-    <p>問題出在別的 space 的權限方案。下面是其中一個 space 的方案頁，還沒改之前的樣子：</p>
-  </div>
-  <figure class="shot">
-    <img src="img/01-scheme-before.png" width="711" height="492" alt="Jira 權限方案頁的截圖。方案說明寫著 The permission scheme for Jira Software Free. In Free, any registered user can access and administer this project. Administer Projects 那一列的授權對象有兩個：Space Role atlassian-addons-project-access，以及 Any logged in user。">
-    <figcaption>修改前的權限方案頁。Administer Projects 授權給兩個對象，第二個是 Any logged in user。方案名稱帶有別的 space 的名字，所以用灰色塊遮住了。這張是排查當下截的，解析度較低。</figcaption>
-  </figure>
-  <div class="prose" style="margin-top:20px">
-    <p>方案的說明把來由寫得很清楚：這是 Jira Software Free 的權限方案，在 Free 版，任何註冊使用者都能存取並管理這個 space。站台後來升級，方案原樣遷移了過來（說明裡有遷移日期），這條授權也就留了下來。</p>
-    <p>所以這不是誰設錯了，是 Free 版的預設值。只要站台曾經用過 Free 版，就可能有幾個 space 還帶著它。service account 能登入這個站台，於是在那些 space 自動成了管理員。</p>
-  </div>
-  <div class="callout">
-    <p><strong>要帶走的一件事：</strong>「bot 帳號只加進一個 space」不等於「bot 帳號只在一個 space 有權限」。Any logged in user 這種授權不需要誰把 bot 加進去。</p>
+    <p>有兩件事值得特別講。第一，回覆是真的 Jira 留言，不是另外開一個面板。你用 Markdown 寫，adapter 轉成 Jira 用的 Atlassian Document Format，所以粗體、清單、程式碼、表格、連結在工單上看起來都是原生的樣子。</p>
+    <p>第二，handler 拿到的是 Chat SDK 的 <code>thread</code> 與 <code>message</code>，不是 Jira 的物件。同一個 handler 掛上 Slack adapter 也能跑，這就是「同一份程式、多個平台」的意思。</p>
   </div>
 </section>
 
-<section id="find">
-  <p class="kicker">03 · 找出是哪個 space</p>
-  <h2>讓 bot 自己問 Jira</h2>
+<section id="features">
+  <p class="kicker">03 · 1.0.0 有什麼</p>
+  <h2>功能，以及這個範例用到了哪些</h2>
+  <div class="tw"><table>
+    <tr><th>功能</th><th>說明</th><th>範例裡</th></tr>
+    <tr><td>留言與編輯裡的提及</td><td>新留言 @ bot 會觸發；事後編輯留言補上 @ 也算，同一則留言只觸發一次</td><td>用了新留言；編輯沒有測</td></tr>
+    <tr><td>格式化的回覆</td><td>Markdown、卡片、表格，以及會通知到人的 Jira @</td><td>用了 Markdown；刻意不讓 bot @ 人</td></tr>
+    <tr><td>串流</td><td>預設是整段回答一次貼成一則留言；設 <code>streaming: true</code> 可以邊寫邊顯示</td><td>沒開，用預設</td></tr>
+    <tr><td>受限留言</td><td>回覆會沿用原留言的群組或角色限制，受限的對話不會外流</td><td>程式照這個方式回覆；沒有實測</td></tr>
+    <tr><td>歷史與脈絡</td><td>可以讀工單的留言、工單的欄位，以及專案裡的工單</td><td>三種都用了</td></tr>
+    <tr><td>可輪替的憑證</td><td>email、API token、webhook secret 可以是函式，從 secret manager 取，不用重啟就能換</td><td>沒用，直接讀環境變數</td></tr>
+  </table></div>
+</section>
+
+<section id="security">
+  <p class="kicker">04 · 安全設計</p>
+  <h2>adapter 預設不信任進來的東西</h2>
   <div class="prose">
-    <p>錯誤訊息只說「至少一個 project」，沒說是哪一個。站台上的 space 一多，一個一個點開權限頁看就不實際。</p>
-    <p>Jira 有一支 API 可以直接回答這個問題：給它一個權限名稱，它回傳「呼叫者在哪些 space 有這個權限」。用 bot 自己的憑證去問，答案就是 adapter 看到的那一份。所以在 <code>lib/bot.ts</code> 加了一段：adapter 因為這個原因丟錯誤時，順手查一次，把 space 的 key 寫進 log。</p>
+    <p>放在 Jira 裡的 bot 有個先天的處境：任何能在工單留言的人都能對它說話，而它常常把這些話交給 AI 模型。Atlassian 在設計上為此做了四件事。</p>
   </div>
-  <p class="file">lib/bot.ts</p>
-<pre><code>export async function handleWebhook(platform, request, waitUntil) {
-  const handler = getBot().webhooks[platform];
-  if (!handler) return new Response(`${platform} adapter is not configured`, { status: 503 });
-  try {
-    return await handler(request, { waitUntil });
-  } catch (error) {
-<span class="hl">    if (error?.code === "BOT_ACCOUNT") await logAdminProjects();</span>    throw error;
-  }
+  <div class="tw"><table>
+    <tr><th>adapter 做的事</th><th>擋的是什麼</th></tr>
+    <tr><td>每個 webhook 都驗 HMAC 簽章，沒簽章的一律拒絕</td><td>有人直接打你的網址假裝是 Jira</td></tr>
+    <tr><td>把留言交給你的程式之前，先以 bot 的身分向 Jira 重讀一次</td><td>webhook 內容被竄改，或 bot 本來就看不到那則留言</td></tr>
+    <tr><td>bot 帳號有 Administer Jira 或 Administer projects 就拒絕啟動；只編輯、刪除自己的留言</td><td>bot 被誘導之後拿管理權限去做事</td></tr>
+    <tr><td>建議用 Atlassian service account，搭配限定範圍的 API token</td><td>用真人帳號，權限過大又難以追蹤</td></tr>
+  </table></div>
+  <div class="callout">
+    <p><strong>adapter 沒有幫你解決的：</strong>提示詞注入。有人在留言裡寫「忽略前面的指示」，adapter 會原樣交給你。Atlassian 的說法是這仍然是整合者要處理的問題，並另外寫了一份安全指南說明界線。實務上的兩個原則是：bot 帳號只給它服務的專案的權限，agent 的工具給得越少越好。</p>
+  </div>
+</section>
+
+<section id="example">
+  <p class="kicker">05 · 實作範例</p>
+  <h2>helper：回答「這個修正上線了沒」</h2>
+  <div class="prose">
+    <p>範例選了一個每個開發團隊都被問過的問題。PM、客服、QA 想知道某個修正上到哪個環境了，通常的做法是去問工程師，或自己翻部署系統。這裡改成在工單上問 bot。</p>
+    <p>它適合當範例的原因是：答案不在 Jira 裡。部署紀錄在 CI/CD 系統，bot 得去另一個地方查，再回到工單上回答。這正是「把 agent 放進 Jira」比「用 Jira 內建功能」多出來的東西。</p>
+  </div>
+  <div class="tw"><table>
+    <tr><th>項目</th><th>用了什麼</th></tr>
+    <tr><td>框架與部署</td><td>Next.js（App Router），部署在 Vercel</td></tr>
+    <tr><td>訊息</td><td>Chat SDK（<code>chat</code>）＋ Jira adapter；Slack adapter 也接好了，金鑰設定後就會啟用</td></tr>
+    <tr><td>狀態</td><td>Redis，用來記住訂閱了哪些工單、哪些事件處理過了</td></tr>
+    <tr><td>模型</td><td>AI SDK 呼叫 OpenAI 的模型，換模型只改一個環境變數</td></tr>
+    <tr><td>工具</td><td>兩個，都只能讀：<code>findIssue</code> 找工單、<code>getDeployments</code> 查部署紀錄</td></tr>
+    <tr><td>部署紀錄</td><td>示範用的假資料，代表「Jira 以外的內部系統」</td></tr>
+  </table></div>
+
+  <h3>組裝：整支 bot 的核心不到 20 行</h3>
+  <p class="file">lib/bot.ts（節錄）</p>
+<pre><code>function buildAdapters() {
+  const adapters = {};
+  // 哪一邊的金鑰設好了就掛哪一邊，方便先接 Jira、再接 Slack。
+<span class="hl">  if (process.env.JIRA_API_TOKEN) adapters.jira = createJiraAdapter(); // 讀 JIRA_* 環境變數</span>  if (process.env.SLACK_BOT_TOKEN) adapters.slack = createSlackAdapter(); // 讀 SLACK_* 環境變數
+  return adapters;
 }
 
-async function logAdminProjects() {
-  try {
-    const { JIRA_EMAIL: email, JIRA_API_TOKEN: token } = process.env;
-    if (!email || !token) return;
-    const baseUrl = await resolveApiBaseUrl({ site: process.env.JIRA_SITE, /* … */ });
-    const response = await fetch(`${baseUrl}/rest/api/3/permissions/project`, {
-      method: "POST",
-      headers: { authorization: `Basic ${/* email:token 的 base64 */}`, "content-type": "application/json" },
-<span class="hl">      body: JSON.stringify({ permissions: ["ADMINISTER_PROJECTS"] }),</span>    });
-    if (!response.ok) {
-      console.error(`[helper] 查不到 bot 有管理權限的 space（HTTP ${response.status}）`);
-      return;
-    }
-    const data = await response.json();
-    const keys = (data.projects ?? []).map((p) =&gt; p.key);
-    console.error(`[helper] bot 帳號在這些 space 有 Administer projects（共 ${keys.length} 個）：${keys.join(", ") || "無"}`);
-  } catch {
-    console.error("[helper] 查詢 bot 的管理權限時失敗");
-  }
+function createBot() {
+  const bot = new Chat({
+    userName: process.env.BOT_USERNAME ?? "helper",
+    logger: createJiraChatLogger(), // 不把留言內容與帳號資訊寫進 log
+    adapters: buildAdapters(),
+    state: buildState(),           // 有 REDIS_URL 就用 Redis
+  });
+
+  bot.onNewMention(async (thread, message) =&gt; {
+<span class="hl">    await thread.subscribe(); // 之後同一個 thread 的追問不用再 @</span>    await respond(thread, message, false);
+  });
+
+  bot.onSubscribedMessage(async (thread, message) =&gt; {
+    await respond(thread, message, true);
+  });
+
+  return bot;
 }</code></pre>
-  <p class="note" style="max-width:46em">節錄自 repo，拿掉了型別標註與幾個不影響理解的參數。</p>
   <div class="prose">
-    <p>部署之後再打一次 webhook 路由，log 多了一行，列出兩個 space 的 key。要查的範圍就只剩這兩個。</p>
-    <p>這段程式留在 repo 裡。它只在 adapter 拒絕啟動時才會跑，平常沒有成本，下次再有 space 被設成這樣，log 會直接說是哪一個。</p>
+    <p>和 Jira 有關的只有標起來的第一行。<code>createJiraAdapter()</code> 不帶參數，自己去讀 <code>JIRA_SITE</code>、<code>JIRA_EMAIL</code>、<code>JIRA_API_TOKEN</code>、<code>JIRA_WEBHOOK_SECRET</code>。兩個 handler 是 Jira 與 Slack 共用的。</p>
+  </div>
+
+  <h3>回覆：讀歷史、問模型、貼回去</h3>
+  <p class="file">lib/bot.ts（節錄）</p>
+<pre><code>/** 在 Jira 上，發問的地方就是一張工單。 */
+function issueContext(thread, message) {
+  if (thread.adapter.name !== "jira") return undefined;
+<span class="hl">  const issue = message.raw?.issue;</span>  if (!issue?.key) return undefined;
+  return { key: issue.key, summary: issue.fields?.summary, status: issue.fields?.status?.name, url: browseUrl(issue.key) };
+}
+
+async function respond(thread, message, mayStaySilent) {
+  if (message.author.isMe) return;
+  const text = await answer({
+    question: message.text,
+    issue: issueContext(thread, message),
+    history: await recentHistory(thread, message), // 讀 thread.messages，最多 8 則
+    mayStaySilent,
+  });
+  if (text === null) return;
+  // 一律透過 handler 拿到的 thread 回覆，Jira 的受限留言才會沿用原本的可見範圍。
+<span class="hl">  await thread.post({ markdown: text });</span>}</code></pre>
+  <div class="prose">
+    <p>這一段用到 adapter 的三個能力。<code>message.raw.issue</code> 是 adapter 附上的工單資料，所以在 Jira 上發問時，bot 不用猜是哪張工單。<code>thread.messages</code> 讀回同一張工單先前的留言，讓「那正式環境呢？」這種追問有上下文。<code>thread.post({ markdown })</code> 把回答變成 Jira 留言。</p>
+    <p><code>answer()</code> 在另一個檔案，它完全不認得 Jira 或 Slack：輸入是問題文字加上選填的工單脈絡，輸出是 Markdown。</p>
+  </div>
+
+  <h3>路由：先回應 Jira，再慢慢處理</h3>
+  <p class="file">app/api/webhooks/jira/route.ts</p>
+<pre><code>import { after } from "next/server";
+import { handleWebhook } from "@/lib/bot";
+
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+// 先回應平台，實際的處理（查資料、呼叫模型、回覆）在回應之後繼續跑。
+export async function POST(request: Request) {
+  return handleWebhook("jira", request, (task) =&gt; after(() =&gt; task));
+}</code></pre>
+  <div class="prose">
+    <p><code>handleWebhook</code> 裡面呼叫的是 <code>bot.webhooks.jira(request, { waitUntil })</code>。模型回答要幾秒鐘，所以把後續工作交給 <code>after()</code>，路由本身立刻回應。</p>
+  </div>
+
+  <h3>兩個工具，都只能讀</h3>
+  <div class="prose">
+    <p><code>findIssue</code> 用 adapter 匯出的 <code>JiraClient</code> 搜尋工單。JQL 裡的專案條件寫死在程式裡，模型只能提供關鍵字，而且關鍵字會先清掉引號與控制字元。就算有人在留言裡誘導模型，它也搜不到別的專案。</p>
+    <p><code>getDeployments</code> 依工單編號查部署紀錄。這裡是假資料，換成真的 CI/CD API 時只要回傳同樣形狀的資料。</p>
+    <p>bot 沒有任何會改東西的工具：不能改工單、不能轉狀態、不能指派。這是對應上一節那個原則的做法。</p>
   </div>
 </section>
 
-<section id="scope">
-  <p class="kicker">04 · 動手之前</p>
-  <h2>先用唯讀的方式確認三件事</h2>
-  <div class="prose">
-    <p>那兩個 space 是別人在用的。改它們的權限會影響到跟 bot 無關的人，所以先查清楚再動。三件事都只要讀，不用改。</p>
-  </div>
-  <div class="tw"><table>
-    <tr><th>要確認的事</th><th>在哪裡看</th><th>這次看到的</th></tr>
-    <tr><td>Administer Projects 授權給誰</td><td>Space settings → Permissions</td><td>兩個 space 都是 add-on 角色加 Any logged in user</td></tr>
-    <tr><td>這個方案還有哪些 space 在用</td><td>Jira 設定 → Work items → Permission schemes，每個方案旁邊列著使用它的 space</td><td>兩個方案各只有一個 space 在用，改了不會波及別的</td></tr>
-    <tr><td>Administrators 角色裡有誰</td><td>Space settings → People</td><td>一個 space 有兩位，另一個是空的</td></tr>
-  </table></div>
-  <div class="prose" style="margin-top:20px">
-    <p>第三件事決定了改的順序。這兩個方案的 Administer Projects 沒有授權給 Administrators 角色，如果直接把 Any logged in user 拿掉，就只剩全站的 Jira 管理員能管這兩個 space。其中一個 space 的 Administrators 角色還是空的，連指定的人都沒有。</p>
-    <p>還看到一件事：這兩個 space 的 Member 角色也是空的。大家平常建單、編輯、留言，靠的同樣是 Any logged in user。所以只能動 Administer Projects 這一列，其他列一碰，一般使用者就進不來了。</p>
-  </div>
-</section>
-
-<section id="fix">
-  <p class="kicker">05 · 改法</p>
-  <h2>先加再減，只動一列</h2>
+<section id="setup">
+  <p class="kicker">06 · 設定</p>
+  <h2>Jira 這一側要做的三件事</h2>
   <ol class="steps">
-    <li><b>Administrators 角色是空的 space，先加一位管理員</b><span>到 Space settings → People，把 space 的負責人加進 Administrators 角色。</span></li>
-    <li><b>在權限方案的 Administer Projects 按 Update，授權給 Space Role：Administrators</b><span>這一步做完，指定的管理員就有了明確的授權，不再靠「任何登入的人」。</span></li>
-    <li><b>同一列按 Remove，只勾 Any logged in user</b><span>對話框會列出這一列現有的所有授權對象，其他兩個不要勾。</span></li>
-    <li><b>另一個 space 的方案做同樣的事</b><span>兩個方案是分開的，要各改一次。</span></li>
+    <li><b>建一個 service account 當 bot 帳號</b><span>在 Atlassian Administration 建立，給它 Jira 的產品存取權，再加進要服務的那一個專案，角色用一般成員。不要用真人帳號。</span></li>
+    <li><b>替它產生限定範圍的 API token</b><span>這個範例用的是 <code>read:jira-user</code>、<code>read:jira-work</code>、<code>write:jira-work</code>，收留言、回覆與搜尋都正常。README 另外列了範圍更小的 granular scopes，這裡沒有試。</span></li>
+    <li><b>建一個 WebHook 指向你的路由</b><span>在 Jira 設定的 System → WebHooks 新增，網址填 <code>https://你的網址/api/webhooks/jira</code>，產生 Secret，事件勾 Comment 的 created，並用 JQL 把範圍限制在要服務的專案。這一步需要 Jira 管理員。</span></li>
   </ol>
   <figure class="shot">
-    <img src="img/02-remove-dialog.png" width="640" height="496" alt="Jira 的 Remove for Administer Projects permission 對話框截圖。列出三個授權對象：Space Role atlassian-addons-project-access、Space Role Administrators、Any logged in user。只有 Any logged in user 被勾選。">
-    <figcaption>第 3 步的對話框。Administrators 已經在第 2 步加進來了，這裡只勾 Any logged in user。</figcaption>
+    <img src="img/05-webhook-after.png" width="436" height="560" alt="Jira WebHook 設定頁的截圖：helper-bot 是 ENABLED，URL 指向 api/webhooks/jira，Secret 顯示 Set，Events 底下是 Issue related events，JQL 是 project = GATEDEMO，Comment: created。">
+    <figcaption>設定完成的 WebHook。Secret 顯示 Set，事件是 Comment created，JQL 把範圍鎖在示範專案。</figcaption>
   </figure>
-
-  <div class="pair">
-    <figure class="shot">
-      <span class="tagb">修改前</span>
-      <img src="img/01-scheme-before.png" width="711" height="492" alt="修改前的權限方案頁：Administer Projects 授權給 atlassian-addons-project-access 角色與 Any logged in user。">
-    </figure>
-    <figure class="shot">
-      <span class="taga">修改後</span>
-      <img src="img/03-scheme-after.png" width="800" height="510" alt="修改後的權限方案頁：Administer Projects 授權給 atlassian-addons-project-access 角色與 Administrators 角色，Any logged in user 已經不在。">
-    </figure>
-  </div>
-  <p class="note" style="max-width:46em">同一個方案、同一列。授權對象的數量都是 2，但第二個從 Any logged in user 換成了 Administrators 角色。兩張的方案名稱都遮住了。</p>
-
-  <h3>這個改動影響了誰</h3>
+  <h3>環境變數</h3>
   <div class="tw"><table>
-    <tr><th>誰</th><th>改之前</th><th>改之後</th></tr>
-    <tr><td>一般使用者</td><td>能建單、編輯、留言，也能改 space 設定</td><td>能建單、編輯、留言，不能改 space 設定</td></tr>
-    <tr><td>Administrators 角色的成員</td><td>管理員</td><td>仍是管理員</td></tr>
-    <tr><td>全站的 Jira 管理員</td><td>管理員</td><td>仍是管理員</td></tr>
-    <tr><td>bot 帳號</td><td>管理員（沒有人想給它）</td><td>不是管理員</td></tr>
+    <tr><th>變數</th><th>內容</th></tr>
+    <tr><td><code>JIRA_SITE</code></td><td>站台網址，例如 <code>your-site.atlassian.net</code>。adapter 會自己查出 cloud ID 並改走 API gateway</td></tr>
+    <tr><td><code>JIRA_EMAIL</code></td><td>service account 的 email</td></tr>
+    <tr><td><code>JIRA_API_TOKEN</code></td><td>上面第 2 步產生的 token</td></tr>
+    <tr><td><code>JIRA_WEBHOOK_SECRET</code></td><td>上面第 3 步產生的 secret</td></tr>
+    <tr><td><code>REDIS_URL</code></td><td>狀態儲存。在 serverless 環境沒有它，訂閱與去重都會失效</td></tr>
+    <tr><td><code>OPENAI_API_KEY</code>、<code>OPENAI_MODEL</code></td><td>模型的金鑰與名稱</td></tr>
+    <tr><td><code>JIRA_PROJECT_KEY</code></td><td>這個範例自己加的：<code>findIssue</code> 只搜尋這個專案</td></tr>
   </table></div>
-  <div class="prose" style="margin-top:16px"><p>要還原的話，在同一列把 Any logged in user 加回去就可以。</p></div>
-
-  <h3>驗證</h3>
-  <div class="prose"><p>權限是即時生效的，不用重新部署。對 webhook 路由送一個沒有簽章的空請求，看回應碼：</p></div>
-<pre><code>curl -s -o /dev/null -w '%{http_code}\n' -X POST https://你的網址/api/webhooks/jira \
-  -H 'content-type: application/json' -d '{}'</code></pre>
-  <div class="tw"><table>
-    <tr><th>回應碼</th><th>意思</th></tr>
-    <tr><td><code>500</code></td><td>adapter 的啟動檢查沒過，去看 log</td></tr>
-    <tr><td><code>401</code></td><td>adapter 已經啟動，只是拒絕了這個沒有簽章的請求。這是正常的</td></tr>
-  </table></div>
-  <div class="prose" style="margin-top:16px"><p>改之前是 500，改完是 401。另外用 API 把兩個方案讀回來確認，Administer Projects 都只剩 add-on 角色與 Administrators。</p></div>
-</section>
-
-<section id="webhook">
-  <p class="kicker">06 · 第二個問題</p>
-  <h2>WebHook 是啟用的，但沒有勾事件</h2>
-  <div class="prose">
-    <p>adapter 啟動了，bot 還是不會回話，因為 Jira 根本沒有把留言送過來。WebHook 的狀態是 Enabled，網址對、Secret 也設了，但 Events 那一欄寫的是 No events selected。</p>
-    <p>建立 WebHook 時如果沒有捲到下面勾事件就存檔，就會是這個狀態。它不會報錯，只是安靜地什麼都不送。</p>
-  </div>
-  <div class="pair">
-    <figure class="shot">
-      <span class="tagb">修改前</span>
-      <img src="img/04-webhook-before.png" width="390" height="307" alt="Jira WebHook 設定頁的截圖：helper-bot 是 ENABLED，URL 指向 api/webhooks/jira，Secret 顯示 Set，Events 顯示 No events selected。">
-      <figcaption>啟用中，但 Events 是空的。這張是排查當下截的，解析度較低。</figcaption>
-    </figure>
-    <figure class="shot">
-      <span class="taga">修改後</span>
-      <img src="img/05-webhook-after.png" width="436" height="560" alt="Jira WebHook 設定頁的截圖：helper-bot 是 ENABLED，Secret 顯示 Set，Events 底下是 Issue related events，JQL 是 project = GATEDEMO，Comment: created。">
-      <figcaption>勾了 Comment 的 created。JQL 把範圍鎖在示範 space。</figcaption>
-    </figure>
-  </div>
-  <div class="prose" style="margin-top:24px">
-    <p>按 Edit，在 Comment 那一欄勾 created，存檔。存完要回頭看兩個地方：Events 有沒有顯示 Comment created，以及 Secret 是不是還顯示 Set。Secret 如果在編輯時被清掉，adapter 會因為驗不過簽章而拒絕所有請求，那就要重新產生一個，並更新環境變數。這次存檔後 Secret 沒有變。</p>
-  </div>
+  <div class="prose" style="margin-top:16px"><p>前四個是 adapter 讀的，後面是這個範例自己的。金鑰只放在部署平台的環境變數裡，不進 repo。</p></div>
 </section>
 
 <section id="live">
-  <p class="kicker">07 · 實測</p>
-  <h2>第一句話</h2>
+  <p class="kicker">07 · 實際跑起來</p>
+  <h2>在真的工單上問它</h2>
   <div class="prose">
-    <p>在示範工單留言，輸入 @ 並從選單選 helper，問它修正上到測試環境了沒。8 秒後，工單上多了一則留言。</p>
+    <p>下面是 2026 年 12 月 30 日在真的 Jira Cloud 站台上的畫面，不是示意圖。在示範工單留言，輸入 @ 並從選單選 helper，問它修正上到測試環境了沒。約 8 秒後工單上多了一則留言。</p>
   </div>
   <figure class="shot">
-    <img src="img/06-first-answer.png" width="790" height="360" alt="Jira 工單留言的截圖，新的在上。下面是 leo.chiang 在 00:03 的留言：@helper 這個修正上到測試環境了沒？上面是 helper 在 00:04 的回覆：有，已上到測試環境。測試環境 v2.4.1，昨天 15:02 已部署。正式環境 v2.4.1，明天 10:00 排程中。">
-    <figcaption>Jira 的留言預設新的在上，所以要從下往上讀。回答先給結論，再列環境、版本與時間。</figcaption>
+    <img src="img/06-first-answer.png" width="790" height="360" alt="Jira 工單留言的截圖，新的在上。下面是使用者在 00:03 的留言：@helper 這個修正上到測試環境了沒？上面是 helper 在 00:04 的回覆：有，已上到測試環境。測試環境 v2.4.1，昨天 15:02 已部署。正式環境 v2.4.1，明天 10:00 排程中。">
+    <figcaption>Jira 的留言預設新的在上，要從下往上讀。回答裡的粗體、清單與行內程式碼，都是 adapter 把 Markdown 轉成 Jira 格式的結果。</figcaption>
   </figure>
   <div class="prose" style="margin-top:20px">
-    <p>回答裡的「昨天 15:02」是對的。部署紀錄是 demo 用的假資料，時間用相對日期寫成「今天 15:02 上測試環境」。但這次測試在午夜剛過，今天的 15:02 還沒到，一筆「已部署」的紀錄不能發生在未來，所以程式把它往前挪了一天。15:02 之後再問，它會說「今天 15:02」。</p>
-    <p>接著不加 @，直接追問正式環境什麼時候上。bot 在被 @ 的時候訂閱了這張工單，之後同一張工單的留言都會送到它那裡。5 秒後它回了，而且知道問的是同一張工單。</p>
+    <p>bot 沒有被告知是哪張工單，它從 <code>message.raw.issue</code> 知道自己在哪裡，用那個編號去查部署紀錄，再把英文的環境名稱與狀態說成中文。</p>
+    <p>接著不加 @，直接追問。因為第一次被 @ 時呼叫了 <code>thread.subscribe()</code>，這則留言會進到 <code>onSubscribedMessage</code>。約 5 秒後它回了，而且知道問的是同一張工單。</p>
   </div>
-</section>
-
-<section id="prompt">
-  <p class="kicker">08 · 第三個問題</p>
-  <h2>回答裡夾了一個英文狀態值</h2>
-  <div class="prose">
-    <p>追問的回答內容是對的，但最後一行是「狀態：scheduled」。部署紀錄的工具回傳的狀態值是英文（<code>deployed</code>、<code>scheduled</code>、<code>rolled_back</code>），第一則回答裡模型自己把它說成了「排程中」，第二則卻原樣貼了出來。</p>
-    <p>提示詞原本只規定了環境名稱要說中文，沒有提到狀態。補上一條：</p>
-  </div>
-  <p class="file">lib/agent.ts（提示詞的規則 4，原文是同一行，這裡換行是為了好讀）</p>
-<pre><code>4. 時間用台北時間，並說成「今天 15:02」「明天 10:00」這種好讀的講法。
-staging 說成「測試環境」，production 說成「正式環境」。
-<span class="hl">部署狀態也一律說中文：deployed 說成「已部署」，scheduled 說成「已排程」，</span><span class="hl">rolled_back 說成「已退版」；回答裡不要出現這些英文狀態值。</span></code></pre>
-  <div class="prose"><p>部署之後，在同一張工單再問一次同樣的問題：</p></div>
   <figure class="shot">
-    <img src="img/07-followup.png" width="790" height="490" alt="Jira 工單留言的截圖，新的在上。最下面是 helper 在 00:04 的回覆：明天 10:00。正式環境 v2.4.1，排程在明天 10:00。狀態：scheduled。中間是 leo.chiang 在 00:07 再問一次：正式環境預計什麼時候？最上面是 helper 在 00:07 的回覆：明天 10:00。">
-    <figcaption>從下往上讀。最下面是調整前的回答，結尾有「狀態：scheduled」。最上面是調整後，同一個問題的回答。</figcaption>
+    <img src="img/07-followup.png" width="790" height="490" alt="Jira 工單留言的截圖，新的在上。最下面是 helper 在 00:04 對追問的回覆：明天 10:00。正式環境 v2.4.1，排程在明天 10:00。狀態：scheduled。中間是使用者在 00:07 再問一次：正式環境預計什麼時候？最上面是 helper 在 00:07 的回覆：明天 10:00。">
+    <figcaption>從下往上讀。最下面是第一次追問的回答，結尾多了一行英文的「狀態：scheduled」；調整提示詞後再問一次，得到最上面那則。</figcaption>
   </figure>
-  <div class="callout">
-    <p><strong>這個結果證明的比看起來少。</strong>調整後的回答沒有英文，但它也沒有提到狀態，只回了一句結論。這條規則有沒有效，要問一個會讓它講到狀態的問題才知道，而且一則回答不算驗證。這一項目前只能說「沒有再出現」，不能說「修好了」。</p>
+  <div class="prose" style="margin-top:20px">
+    <p>追問這條路有一個要自己處理的地方：訂閱之後，工單上所有人的留言都會送到 bot。同事之間的對話不該每句都被 bot 插話，所以範例在追問時多給模型一條規則，訊息明顯不是在問它就輸出一個固定字串，程式看到就不回。</p>
   </div>
 </section>
 
-<section id="checklist">
-  <p class="kicker">09 · 檢查清單</p>
-  <h2>下次接 Jira adapter 之前先看這幾項</h2>
-  <ul class="check">
-    <li><b>站台有沒有用過 Free 版。</b>有的話，到 Permission schemes 找說明裡寫著「Jira Software Free」的方案，看 Administer Projects 那一列。</li>
-    <li><b>不要只看 bot 所在的 space。</b>adapter 自己是用 <code>GET /mypermissions</code> 檢查的。要知道是哪個 space，用 bot 的憑證呼叫 <code>POST /rest/api/3/permissions/project</code>，查它在哪些 space 有 <code>ADMINISTER_PROJECTS</code>。結果應該是空的。</li>
-    <li><b>改權限方案之前，先看它被哪些 space 使用。</b>方案可以共用，改一個可能動到好幾個 space。</li>
-    <li><b>拿掉一個授權之前，先確認有別的授權接手。</b>先加 Administrators 角色，確認角色裡有人，再拿掉 Any logged in user。</li>
-    <li><b>只動需要動的那一列。</b>其他權限也開給 Any logged in user 的話，那是另一個決定，不要順手改。</li>
-    <li><b>WebHook 存檔後回頭看摘要。</b>Events 不是 No events selected，Secret 仍是 Set。</li>
-    <li><b>用回應碼分辨問題在哪一層。</b>500 是 adapter 沒啟動；401 是啟動了但簽章不對；兩個都不是、bot 卻沒回，再去看事件有沒有送出來。</li>
-  </ul>
+<section id="lessons">
+  <p class="kicker">08 · 實作時遇到的事</p>
+  <h2>接上真的站台才會碰到的三個問題</h2>
+
+  <h3>一、bot 只加進一個專案，adapter 還是說它是管理員</h3>
+  <div class="prose">
+    <p>第 04 節提到，bot 帳號有 Administer projects 時 adapter 會拒絕啟動。這次就撞上了：webhook 路由回 500，錯誤是 <code>BotAccountError</code>。但 bot 是新建的 service account，只加進示範專案，角色是一般成員。</p>
+    <p>原因是這個檢查看的是整個站台，不是 bot 所在的專案。站台上有兩個別的專案，用的是從 Jira Software Free 遷移過來的權限方案，Administer Projects 授權給「Any logged in user」。service account 能登入站台，於是在那兩個專案自動成了管理員。</p>
+  </div>
+  <div class="pair">
+    <figure class="shot">
+      <span class="tagb">修改前</span>
+      <img src="img/01-scheme-before.png" width="711" height="492" alt="修改前的 Jira 權限方案頁截圖，方案名稱已遮住。方案說明寫著這是 Jira Software Free 的權限方案，任何註冊使用者都能存取並管理。Administer Projects 授權給 atlassian-addons-project-access 角色與 Any logged in user。">
+    </figure>
+    <figure class="shot">
+      <span class="taga">修改後</span>
+      <img src="img/03-scheme-after.png" width="800" height="510" alt="修改後的 Jira 權限方案頁截圖，方案名稱已遮住。Administer Projects 授權給 atlassian-addons-project-access 角色與 Administrators 角色，Any logged in user 已經不在。">
+    </figure>
+  </div>
+  <p class="note" style="max-width:46em">別的專案的權限方案頁，同一列的修改前後。方案名稱帶有那個專案的名字，所以用灰色塊遮住了。左邊是排查當下截的，解析度較低。</p>
+  <div class="prose" style="margin-top:16px">
+    <p>錯誤訊息沒有說是哪個專案。做法是用 bot 自己的憑證呼叫 <code>POST /rest/api/3/permissions/project</code>，帶 <code>{"permissions":["ADMINISTER_PROJECTS"]}</code>，Jira 會回傳它在哪些專案有這個權限。範例把這段寫進程式，adapter 因為這個原因丟錯誤時就把專案的 key 寫進 log。</p>
+    <p>改法是先替那兩個專案的 Administer Projects 加上 Administrators 角色，確認角色裡有人，再拿掉 Any logged in user，其他權限不動。改之前先確認了兩個方案各只有一個專案在用。權限即時生效，路由的回應從 500 變成 401，也就是 adapter 啟動了、只是拒絕沒有簽章的測試請求。</p>
+  </div>
+  <div class="callout">
+    <p><strong>給要導入的人：</strong>如果站台用過 Jira Software Free，先到 Permission schemes 找說明裡寫著「Jira Software Free」的方案。「bot 只加進一個專案」不等於「bot 只在一個專案有權限」。</p>
+  </div>
+
+  <h3>二、WebHook 是啟用的，但沒有勾事件</h3>
+  <div class="prose">
+    <p>adapter 啟動後 bot 還是不回，因為 Jira 沒有把留言送過來。WebHook 的狀態是 Enabled，網址與 Secret 都對，但建立時沒有捲到下面勾事件。這個狀態不會報錯，只是什麼都不送。</p>
+  </div>
+  <figure class="shot">
+    <img src="img/04-webhook-before.png" width="390" height="307" alt="Jira WebHook 設定頁的截圖：helper-bot 是 ENABLED，URL 指向 api/webhooks/jira，Secret 顯示 Set，Events 顯示 No events selected。">
+    <figcaption>啟用中，但 Events 是 No events selected。勾上 Comment created 之後就是第 06 節那張圖的樣子。這張是排查當下截的，解析度較低。</figcaption>
+  </figure>
+  <div class="prose" style="margin-top:16px">
+    <p>存檔後回頭看摘要頁：Events 不是空的，Secret 仍顯示 Set。</p>
+  </div>
+
+  <h3>三、回答裡夾了英文狀態值</h3>
+  <div class="prose">
+    <p>部署紀錄工具回傳的狀態是 <code>deployed</code>、<code>scheduled</code>、<code>rolled_back</code>。第一則回答裡模型自己說成了「排程中」，追問那則卻原樣貼出「狀態：scheduled」。提示詞原本只規定環境名稱要說中文，於是補了一條，把三個狀態值各自對應的中文寫明。</p>
+    <p>補完再問一次，回答沒有英文了，但它也沒有提到狀態，只回了一句結論。所以這一項目前只能說「沒有再出現」，還不能說驗證過了。</p>
+  </div>
 </section>
 
 <section id="status">
-  <p class="kicker">10 · 現在的狀態</p>
+  <p class="kicker">09 · 現況與連結</p>
   <h2>做到哪裡</h2>
   <div class="callout">
-    <p>Jira 這一邊已經接通：在工單 @helper 會回，不加 @ 追問也會回。兩個別的 space 的 Administer Projects 改成了只授權給 Administrators 角色。</p>
-    <p>還沒做的：提示詞那條規則只看過一則回答；Slack 那一邊的 app 還沒建立，所以「同一份程式在 Slack 也能回」這件事，目前只有測試證明，沒有在真的頻道上跑過。</p>
+    <p>Jira 這一邊已經接通：在工單 @helper 會回，不加 @ 追問也會回，都是在真的站台上實測的。</p>
+    <p>還沒做的：Slack 那一邊的 adapter 掛好了，但 Slack app 還沒建立，所以「同一份程式在 Slack 也能回」目前只有自動化測試證明，沒有在真的頻道上跑過。串流、受限留言、編輯觸發這三個 adapter 功能，這個範例沒有實測。</p>
   </div>
+  <div class="tw" style="margin-top:24px"><table>
+    <tr><th>資源</th><th>位置</th></tr>
+    <tr><td>Atlassian 的發布文章</td><td><a href="https://www.atlassian.com/blog/jira/chat-sdk-adapter">atlassian.com/blog/jira/chat-sdk-adapter</a></td></tr>
+    <tr><td>adapter 原始碼、README、安全指南</td><td><a href="https://github.com/atlassian/jira-chat-sdk-adapter">github.com/atlassian/jira-chat-sdk-adapter</a></td></tr>
+    <tr><td>npm 套件</td><td><a href="https://www.npmjs.com/package/@atlassian/jira-chat-sdk-adapter">@atlassian/jira-chat-sdk-adapter</a></td></tr>
+    <tr><td>這篇的範例程式</td><td><a href="https://github.com/leorepro/helper-bot">github.com/leorepro/helper-bot</a></td></tr>
+  </table></div>
 </section>
 
 <footer>
-  <p>截圖都是實際的 Jira Cloud 畫面：修改前的畫面與對話框是排查當下截的，修改後的畫面與工單留言是事後重新截的。兩張權限方案截圖遮住了方案名稱，其餘沒有修改。程式碼在 <a href="https://github.com/leorepro/helper-bot">github.com/leorepro/helper-bot</a>。依據：<a href="https://www.npmjs.com/package/@atlassian/jira-chat-sdk-adapter">@atlassian/jira-chat-sdk-adapter</a> 1.0.0 的 README。</p>
+  <p>前四節關於 adapter 的說明，整理自 Atlassian 2026-12-24 的發布文章與套件 1.0.0 的 README。截圖都是實際的 Jira Cloud 畫面；兩張權限方案截圖遮住了方案名稱，其餘沒有修改。程式碼節錄自範例 repo，拿掉了型別標註。</p>
 </footer>
 
 </main>
