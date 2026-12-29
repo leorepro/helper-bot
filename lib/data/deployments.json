@@ -1,0 +1,7 @@
+[
+  { "id": "dep-1041", "issueKeys": ["$DEMO_ISSUE"], "change": "行動支付：付款完成後訂單狀態沒更新（修正）", "service": "payment-service", "version": "v2.4.1", "environment": "staging", "status": "deployed", "dayOffset": 0, "time": "15:02", "by": "CI pipeline #1041" },
+  { "id": "dep-1042", "issueKeys": ["$DEMO_ISSUE"], "change": "行動支付：付款完成後訂單狀態沒更新（修正）", "service": "payment-service", "version": "v2.4.1", "environment": "production", "status": "scheduled", "dayOffset": 1, "time": "10:00", "by": "例行上版" },
+  { "id": "dep-1038", "issueKeys": [], "change": "會員登入頁改版", "service": "web-frontend", "version": "v5.12.0", "environment": "production", "status": "deployed", "dayOffset": -1, "time": "10:00", "by": "例行上版" },
+  { "id": "dep-1036", "issueKeys": [], "change": "訂單匯出報表加上幣別欄位", "service": "order-service", "version": "v3.8.2", "environment": "staging", "status": "deployed", "dayOffset": -2, "time": "16:40", "by": "CI pipeline #1036" },
+  { "id": "dep-1033", "issueKeys": [], "change": "推播通知重試機制", "service": "notification-service", "version": "v1.9.0", "environment": "production", "status": "rolled_back", "dayOffset": -3, "time": "11:15", "by": "例行上版" }
+]
