@@ -1,4 +1,4 @@
-import { createJiraAdapter, createJiraChatLogger, type JiraRawMessage } from "@atlassian/jira-chat-sdk-adapter";
+import { createJiraAdapter, createJiraChatLogger, resolveApiBaseUrl, type JiraRawMessage } from "@atlassian/jira-chat-sdk-adapter";
 import { createSlackAdapter } from "@chat-adapter/slack";
 import { createMemoryState } from "@chat-adapter/state-memory";
 import { createRedisState } from "@chat-adapter/state-redis";
@@ -106,5 +106,44 @@ export async function handleWebhook(
 ): Promise<Response> {
   const handler = getBot().webhooks[platform];
   if (!handler) return new Response(`${platform} adapter is not configured`, { status: 503 });
-  return handler(request, { waitUntil });
+  try {
+    return await handler(request, { waitUntil });
+  } catch (error) {
+    if ((error as { code?: string } | null)?.code === "BOT_ACCOUNT") await logAdminProjects();
+    throw error;
+  }
+}
+
+/**
+ * adapter 因為 bot 帳號有管理權限而拒絕啟動時，錯誤訊息不會說是哪個 space。
+ * 這裡用 bot 自己的憑證問 Jira，把有管理權限的 space 編號寫進 log，方便去後台拿掉。
+ */
+async function logAdminProjects() {
+  try {
+    const { JIRA_EMAIL: email, JIRA_API_TOKEN: token } = process.env;
+    if (!email || !token) return;
+    const baseUrl = await resolveApiBaseUrl({
+      site: process.env.JIRA_SITE,
+      cloudId: process.env.JIRA_CLOUD_ID,
+      apiBaseUrl: process.env.JIRA_API_BASE_URL,
+    });
+    const response = await fetch(`${baseUrl}/rest/api/3/permissions/project`, {
+      method: "POST",
+      headers: {
+        authorization: `Basic ${Buffer.from(`${email}:${token}`).toString("base64")}`,
+        "content-type": "application/json",
+        accept: "application/json",
+      },
+      body: JSON.stringify({ permissions: ["ADMINISTER_PROJECTS"] }),
+    });
+    if (!response.ok) {
+      console.error(`[helper] 查不到 bot 有管理權限的 space（HTTP ${response.status}）`);
+      return;
+    }
+    const data = (await response.json()) as { projects?: { key: string }[] };
+    const keys = (data.projects ?? []).map((p) => p.key);
+    console.error(`[helper] bot 帳號在這些 space 有 Administer projects（共 ${keys.length} 個）：${keys.join(", ") || "無"}`);
+  } catch {
+    console.error("[helper] 查詢 bot 的管理權限時失敗");
+  }
 }
