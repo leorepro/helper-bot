@@ -164,20 +164,20 @@ footer{margin-top:72px;padding-top:24px;border-top:1px solid var(--line);font-si
       <header><span class="dot"></span>JIRA 工單留言 <b>行動支付：付款完成後訂單狀態沒更新</b></header>
       <div class="msgs">
         <div class="m"><div class="av">測</div><div><div class="who">測試人員</div><p><span class="at">@helper</span> 這個修正上到測試環境了沒？</p></div></div>
-        <div class="m bot"><div class="av">h</div><div><div class="who">helper<small>service account</small></div><p>已經上測試環境了，今天 15:02 部署，版本 v2.4.1。正式環境還沒上。</p></div></div>
+        <div class="m bot"><div class="av">h</div><div><div class="who">helper<small>service account</small></div><p>有，已上到測試環境。<br>測試環境：v2.4.1，昨天 15:02 已部署<br>正式環境：v2.4.1，明天 10:00 排程中</p></div></div>
         <div class="m"><div class="av">測</div><div><div class="who">測試人員</div><p>正式環境預計什麼時候？</p></div></div>
-        <div class="m bot"><div class="av">h</div><div><div class="who">helper</div><p>排在明天 10:00 的例行上版。</p></div></div>
+        <div class="m bot"><div class="av">h</div><div><div class="who">helper</div><p>明天 10:00。</p></div></div>
       </div>
     </div>
     <div class="win slack">
       <header><span class="dot"></span>SLACK 頻道 <b>#release-demo</b></header>
       <div class="msgs">
         <div class="m"><div class="av">主</div><div><div class="who">主管</div><p><span class="at">@helper</span> 行動支付那個 bug 上線了沒？</p></div></div>
-        <div class="m bot"><div class="av">h</div><div><div class="who">helper<small>APP</small></div><p>修好了，目前在測試環境（今天 15:02 部署，v2.4.1）。正式環境排明天 10:00。<br>工單：GATEDEMO-1</p></div></div>
+        <div class="m bot"><div class="av">h</div><div><div class="who">helper<small>APP</small></div><p>修好了，目前在測試環境（今天 15:02 部署，v2.4.1）。正式環境排明天 10:00。<br>工單：GATEDEMO-8</p></div></div>
       </div>
     </div>
   </div>
-  <p class="note">對話是示意。第二則追問沒有 @，bot 仍會回，原因在「工作流程」一節。</p>
+  <p class="note">左邊 Jira 的兩則回覆是實測時 bot 真的寫下的文字（那次測試在午夜剛過，所以它說「昨天 15:02」）；發問者的稱呼是示意。右邊 Slack 還沒接上，對話是示意。第二則追問沒有 @，bot 仍會回，原因在「工作流程」一節。</p>
 </header>
 
 <section id="problem">
@@ -495,7 +495,7 @@ return neutralizeMentions(result.text);    <span class="c">// 模型輸出不能
 }</code></pre>
   <div class="prose">
     <p>adapter 把它用的 <code>JiraClient</code> 也匯出了，所以 <code>findIssue</code> 直接拿來做 JQL 搜尋，憑證與 API gateway 的網址都沿用同一組。</p>
-    <p><code>getDeployments</code> 在 demo 裡讀一份 JSON。資料裡的時間是相對日期，所以哪一天示範，「今天 15:02 上測試環境、明天 10:00 上正式環境」都成立。換成真的 CI/CD API 時，只要回傳同樣形狀的資料。</p>
+    <p><code>getDeployments</code> 在 demo 裡讀一份 JSON。資料裡的時間是相對日期，所以哪一天示範，測試環境都是剛部署、正式環境都排在下一個 10:00。15:02 之後問會說「今天 15:02」；在那之前問，已完成的部署不能發生在未來，程式會往前挪一天，說成「昨天 15:02」。換成真的 CI/CD API 時，只要回傳同樣形狀的資料。</p>
   </div>
 </section>
 
@@ -507,6 +507,7 @@ return neutralizeMentions(result.text);    <span class="c">// 模型輸出不能
   <div class="prose">
     <p>用 Atlassian 的 service account，由組織管理員在 Admin Hub 的 Directory → Service accounts 建立，再給它一把 scoped API token。回覆會顯示成來自 bot，token 也不能冒用真人的身分。</p>
     <p>任何能在工單留言的人都能對 bot 說話，bot 背後又接著模型，所以帳號權限要小。adapter 在這件事上很嚴格：帳號有 <em>Administer Jira</em> 或 <em>Administer projects</em> 時，它拒絕啟動。</p>
+    <p>要注意的是，這個檢查看的是整個站台。bot 只被加進一個 space 還不夠：站台上任何一個 space 讓它有 <em>Administer projects</em>，adapter 都不啟動。實際接的時候就卡在這裡，經過寫在下面「實際接上時卡住的地方」。</p>
   </div>
   <div class="tw"><table>
     <tr><th>要做的事</th><th>需要的專案權限</th></tr>
@@ -526,7 +527,7 @@ write:comment:jira</code></pre>
   </div>
 <pre><code>read:issue-details:jira   read:issue-meta:jira
 read:field-configuration:jira   read:audit-log:jira</code></pre>
-  <div class="prose"><p>classic scopes（<code>read:jira-user</code>、<code>read:jira-work</code>、<code>write:jira-work</code>）也能用，但給的比需要的多。少了哪個 scope，adapter 會丟 <code>MissingScopeError</code> 並列出缺的項目。</p></div>
+  <div class="prose"><p>上面兩份清單出自 adapter 的 README，這個專案沒有實測。實際接上時用的是 classic scopes（<code>read:jira-user</code>、<code>read:jira-work</code>、<code>write:jira-work</code>），收留言、回覆與 JQL 搜尋都正常，但給的比需要的多。少了哪個 scope，adapter 會丟 <code>MissingScopeError</code> 並列出缺的項目。</p></div>
 
   <h3>Jira WebHook</h3>
   <div class="prose"><p>由 Jira 管理員在 Settings → System → WebHooks 建立：</p></div>
@@ -537,6 +538,27 @@ read:field-configuration:jira   read:audit-log:jira</code></pre>
     <tr><td>Events</td><td>Comment created。要支援「編輯留言補上 @」再加 Comment updated</td></tr>
     <tr><td>JQL</td><td><code>project = GATEDEMO</code>，把範圍鎖在一個 space</td></tr>
   </table></div>
+
+  <div class="prose"><p>存檔之後回頭看一眼：Events 要顯示 Comment created，Secret 要顯示 Set。事件沒勾的話，WebHook 是啟用的，但什麼都不會送。</p></div>
+
+  <h3>實際接上時卡住的地方</h3>
+  <div class="prose">
+    <p>金鑰都設好之後，webhook 路由回的是 500，log 裡是 <code>BotAccountError: The bot account has Administer projects on at least one project.</code>。bot 帳號明明只加進一個 space，角色也是一般成員。</p>
+    <p>原因在別的 space。從 Jira Software Free 遷移過來的 space，權限方案會把 <em>Administer Projects</em> 授權給「Any logged in user」。任何能登入這個站台的帳號，在那些 space 都是管理員，service account 也算。</p>
+    <p>錯誤訊息不會說是哪個 space，所以 <code>lib/bot.ts</code> 在遇到這個錯誤時，用 bot 自己的憑證問 Jira，把答案寫進 log：</p>
+  </div>
+<pre><code>const response = await fetch(`${baseUrl}/rest/api/3/permissions/project`, {
+  method: "POST",
+  headers: { authorization: `Basic ${...}`, "content-type": "application/json" },
+  body: JSON.stringify({ permissions: ["ADMINISTER_PROJECTS"] }),
+});
+<span class="c">// 回傳 bot 有這個權限的所有 space，把 key 列進 log</span></code></pre>
+  <div class="prose">
+    <p>知道是哪幾個 space 之後，到各自的權限方案改 <em>Administer Projects</em> 那一列：先加上 Space Role 的 Administrators，再拿掉 Any logged in user。其他列不用動，一般使用者照常建單與留言。改之前先確認兩件事：這個方案還有沒有別的 space 在用，以及那個 space 的 Administrators 角色裡有沒有人，沒有人就先加一位。</p>
+    <p>改完不用重新部署。對 webhook 路由送一個沒有簽章的請求，回 401 就表示 adapter 已經啟動，只是拒絕了這個請求；回 500 表示啟動檢查還沒過。</p>
+  </div>
+<pre><code>curl -s -o /dev/null -w '%{http_code}\n' -X POST https://你的網址/api/webhooks/jira \
+  -H 'content-type: application/json' -d '{}'</code></pre>
 
   <h3>環境變數</h3>
   <div class="tw"><table>
@@ -571,7 +593,7 @@ read:field-configuration:jira   read:audit-log:jira</code></pre>
     <tr><th>風險</th><th>對策</th><th>誰負責</th></tr>
     <tr><td>假冒的 webhook</td><td>驗 HMAC 簽章，不符就拒絕</td><td>adapter</td></tr>
     <tr><td>webhook 內容被竄改</td><td>以 bot 身分重讀留言後才交給程式</td><td>adapter</td></tr>
-    <tr><td>bot 權限過大</td><td>service account 只進一個 space；有管理員權限就不啟動</td><td>設定＋adapter</td></tr>
+    <tr><td>bot 權限過大</td><td>service account 只進一個 space；它在站台上任何一個 space 有管理權限，adapter 就不啟動</td><td>設定＋adapter</td></tr>
     <tr><td>提示詞注入</td><td>工單內容在提示詞裡標成資料；工具全部唯讀，搜尋範圍寫死</td><td>程式</td></tr>
     <tr><td>模型被誘導去 @ 一堆人</td><td>輸出裡的 <code>&lt;@id&gt;</code>、<code>&lt;!channel&gt;</code> 一律變成純文字</td><td>程式</td></tr>
     <tr><td>受限留言被公開回覆</td><td>回覆沿用原留言的可見範圍，前提是用 handler 拿到的 thread 回覆</td><td>adapter</td></tr>
@@ -599,8 +621,10 @@ read:field-configuration:jira   read:audit-log:jira</code></pre>
   <p class="kicker">09 · 目前的狀態</p>
   <h2>做到哪裡</h2>
   <div class="callout">
-    <p>程式已寫完，放在 <a href="https://github.com/leorepro/helper-bot">github.com/leorepro/helper-bot</a>。19 個測試通過，測的是 agent 的工具流程、兩個工具，以及兩條 webhook 路由的簽章檢查，全部用假的模型與假的 API，不需要金鑰。<code>next build</code> 也通過。</p>
-    <p>還沒做的：部署到 Vercel、接上真的 Jira 與 Slack、用真的 OpenAI 模型調提示詞。所以文章開頭的對話是示意，不是實際執行的截圖。</p>
+    <p>程式放在 <a href="https://github.com/leorepro/helper-bot">github.com/leorepro/helper-bot</a>，已部署到 Vercel。19 個測試通過，測的是 agent 的工具流程、兩個工具，以及兩條 webhook 路由的簽章檢查，全部用假的模型與假的 API，不需要金鑰。</p>
+    <p>Jira 這一邊已經接通（2026-12-30）：在工單留言 @helper，約 8 秒後得到回覆；接著不加 @ 追問，約 5 秒後得到回覆。文章開頭左邊的兩則回覆就是那次的文字。</p>
+    <p>第一次追問的回答結尾出現了英文的「狀態：scheduled」。之後在提示詞加了一條規則，要求部署狀態一律說中文，重測的回答沒有英文；不過那次回答沒有提到狀態，這條規則只驗證了一則。</p>
+    <p>還沒做的：Slack app 還沒建立，所以 Slack 那一半只跑過測試，沒有在真的頻道上回過話。</p>
   </div>
 </section>
 
