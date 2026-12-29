@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bot 只進了一個 space，為什麼還是管理員</title>
+<meta name="claude:search" content="繁體中文技術文章，記錄把一支用 Atlassian Jira Chat SDK adapter 寫的機器人接上真的 Jira 時遇到的三個問題：adapter 因為 bot 帳號有 Administer projects 而拒絕啟動、WebHook 沒有勾事件、回答裡出現英文狀態值。內容有原因、排查步驟、修改前後的真實 Jira 畫面截圖、驗證方式與檢查清單。長篇文章版面，含一張手繪 SVG 圖與多張截圖。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@700;900&family=Noto+Sans+TC:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* 版面：單欄長文，左側細色條標示段落屬於哪一邊。三個顏色有固定意義：藍＝Jira、紫＝Slack、綠＝兩邊共用的程式。 */
+:root{
+  --bg:#f6f7f4; --panel:#ffffff; --fg:#14202e; --mut:#566273; --line:#d7dbd3;
+  --jira:#1558d6; --jira-bg:#e6eefc;
+  --slack:#7a2a78; --slack-bg:#f6e8f5;
+  --shared:#0f6b4c; --shared-bg:#e0f3ea;
+  --code-bg:#101822; --code-fg:#dbe4ee; --code-mut:#8497ab;
+  --display:"Noto Serif TC","Songti TC","PMingLiU",serif;
+  --body:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --bg:#0f151c; --panel:#161e28; --fg:#e4e9ef; --mut:#9aa7b6; --line:#2b3644;
+    --jira:#6ea4ff; --jira-bg:#16263f;
+    --slack:#dc8fd9; --slack-bg:#2e1b2e;
+    --shared:#5fd0a3; --shared-bg:#12291f;
+    --code-bg:#0a0f15; --code-fg:#dbe4ee; --code-mut:#8497ab;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#0f151c; --panel:#161e28; --fg:#e4e9ef; --mut:#9aa7b6; --line:#2b3644;
+  --jira:#6ea4ff; --jira-bg:#16263f;
+  --slack:#dc8fd9; --slack-bg:#2e1b2e;
+  --shared:#5fd0a3; --shared-bg:#12291f;
+  --code-bg:#0a0f15; --code-fg:#dbe4ee; --code-mut:#8497ab;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--fg);font:400 17px/1.85 var(--body)}
+main{max-width:920px;margin:0 auto;padding:56px 24px 96px}
+.prose{max-width:40em}
+h1,h2,h3{text-wrap:balance}
+h1{font:900 clamp(34px,6vw,58px)/1.18 var(--display);letter-spacing:.01em;margin:0 0 20px}
+h1 .hj{color:var(--jira)} h1 .hs{color:var(--slack)}
+h2{font:900 28px/1.3 var(--display);margin:0 0 16px}
+h3{font:700 18px/1.5 var(--body);margin:28px 0 8px}
+p{margin:0 0 16px}
+a{color:var(--jira);text-underline-offset:3px}
+a:focus-visible{outline:2px solid var(--jira);outline-offset:3px;border-radius:2px}
+section{margin-top:72px;padding-top:28px;border-top:1px solid var(--line)}
+.kicker{font:600 13px/1 var(--mono);letter-spacing:.08em;color:var(--mut);margin:0 0 14px}
+.lead{font-size:20px;line-height:1.75;color:var(--mut);max-width:34em}
+.meta{display:flex;flex-wrap:wrap;gap:8px 20px;font:400 13px/1.6 var(--mono);color:var(--mut);margin-top:22px}
+code{font:400 .88em var(--mono);background:var(--panel);border:1px solid var(--line);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{font:400 13.5px/1.7 var(--mono);background:var(--code-bg);color:var(--code-fg);border-radius:10px;padding:18px 20px;overflow-x:auto;margin:0 0 8px;tab-size:2}
+pre code{background:none;border:0;padding:0;font-size:inherit;color:inherit;overflow-wrap:normal}
+pre .c{color:var(--code-mut)}
+pre .hl{display:block;margin:0 -20px;padding:0 20px;background:rgba(95,208,163,.13);box-shadow:inset 3px 0 0 #5fd0a3}
+.file{font:600 12.5px/1 var(--mono);color:var(--mut);margin:22px 0 8px}
+figure{margin:24px 0 0}
+figcaption{font-size:14.5px;line-height:1.7;color:var(--mut);margin-top:12px;max-width:46em}
+.scroll{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+svg{display:block;max-width:100%;height:auto}
+.scroll svg{min-width:860px}
+table{border-collapse:collapse;width:100%;font-size:15.5px;line-height:1.65}
+.tw{overflow-x:auto;margin:8px 0 0}
+th,td{text-align:left;vertical-align:top;padding:10px 14px 10px 0;border-bottom:1px solid var(--line)}
+th{font:600 12.5px/1.4 var(--mono);color:var(--mut);letter-spacing:.04em}
+ul,ol{margin:0 0 16px;padding-left:22px}
+li{margin-bottom:6px}
+
+/* 對話示意 */
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:40px}
+.win{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;min-width:0;display:flex;flex-direction:column}
+.win header{display:flex;align-items:center;gap:10px;padding:11px 16px;font:600 12.5px/1.3 var(--mono);border-bottom:1px solid var(--line)}
+.win.jira header{background:var(--jira-bg);color:var(--jira)}
+.win.slack header{background:var(--slack-bg);color:var(--slack)}
+.win header b{font-weight:600;color:var(--fg);font-family:var(--body);font-size:13.5px}
+.dot{width:9px;height:9px;border-radius:50%;background:currentColor;flex:none}
+.msgs{padding:6px 16px 12px}
+.m{display:grid;grid-template-columns:34px 1fr;gap:10px;padding:11px 0;border-bottom:1px solid var(--line);font-size:15px;line-height:1.65}
+.m:last-child{border-bottom:0}
+.av{width:34px;height:34px;border-radius:8px;display:grid;place-items:center;font:700 13px/1 var(--body);background:var(--line);color:var(--fg)}
+.m.bot .av{background:var(--shared);color:var(--bg)}
+.who{font-weight:700;font-size:13.5px}
+.m.bot .who{color:var(--shared)}
+.who small{font-weight:400;color:var(--mut);margin-left:6px}
+.at{color:var(--jira);background:var(--jira-bg);border-radius:4px;padding:0 4px}
+.slack .at{color:var(--slack);background:var(--slack-bg)}
+.m p{margin:0}
+.note{font-size:13.5px;color:var(--mut);margin-top:10px}
+
+/* 問題：之前與之後 */
+.ba{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:24px}
+.ba figure{margin:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+.ba h3{margin:0 0 4px}
+.ba p{font-size:15px;color:var(--mut);margin:0 0 6px}
+
+/* 三個重點 */
+.three{display:grid;grid-template-columns:repeat(3,1fr);gap:0;margin-top:24px;border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow:hidden}
+.three div{padding:18px 20px;border-left:1px solid var(--line);min-width:0}
+.three div:first-child{border-left:0}
+.three b{display:block;font:900 19px/1.4 var(--display);margin-bottom:6px}
+.three p{font-size:15px;line-height:1.7;color:var(--mut);margin:0}
+.three .n{font:600 12px/1 var(--mono);margin-bottom:10px}
+
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13.5px;color:var(--mut);margin:0 0 12px}
+.legend span::before{content:"";display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px;vertical-align:-1px;background:var(--c)}
+.callout{border-left:4px solid var(--shared);background:var(--shared-bg);border-radius:0 8px 8px 0;padding:14px 18px;margin:20px 0;font-size:15.5px;line-height:1.75;max-width:44em}
+.callout p:last-child{margin:0}
+.steps{counter-reset:s;list-style:none;padding:0;margin:8px 0 0;max-width:44em}
+.steps li{counter-increment:s;position:relative;padding:12px 0 12px 44px;border-bottom:1px solid var(--line);margin:0}
+.steps li::before{content:counter(s);position:absolute;left:0;top:13px;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font:600 13px/1 var(--mono);border:1.5px solid var(--fg)}
+.steps b{display:block}
+.steps span{color:var(--mut);font-size:15.5px}
+footer{margin-top:72px;padding-top:24px;border-top:1px solid var(--line);font-size:14.5px;color:var(--mut)}
+
+/* SVG 共用 */
+.bx{fill:var(--panel);stroke:currentColor;stroke-width:1.2}
+.grp{fill:none;stroke:var(--line);stroke-width:1.2;stroke-dasharray:5 4}
+.bj{fill:var(--jira-bg);stroke:var(--jira);stroke-width:1.6}
+.bs{fill:var(--slack-bg);stroke:var(--slack);stroke-width:1.6}
+.bh{fill:var(--shared-bg);stroke:var(--shared);stroke-width:1.8}
+.ln{fill:none;stroke:currentColor;stroke-width:1.3}
+.lj{fill:none;stroke:var(--jira);stroke-width:1.5}
+.ls{fill:none;stroke:var(--slack);stroke-width:1.5}
+.lh{fill:none;stroke:var(--shared);stroke-width:1.5}
+.dash{stroke-dasharray:5 4}
+.life{stroke:var(--line);stroke-width:1.2;stroke-dasharray:3 5}
+.t{font:700 13px var(--body);fill:currentColor}
+.s{font:400 11.5px var(--body);fill:var(--mut)}
+.g{font:600 11.5px var(--mono);fill:var(--mut);letter-spacing:.04em}
+.a{font:400 11.5px var(--body);fill:currentColor}
+.num{font:600 11px var(--mono);fill:var(--mut)}
+.fj{fill:var(--jira)} .fs{fill:var(--slack)} .fh{fill:var(--shared)} .ff{fill:currentColor}
+
+@media (max-width:760px){
+  body{font-size:16px}
+  .duo,.ba{grid-template-columns:1fr}
+  .three{grid-template-columns:1fr}
+  .three div{border-left:0;border-top:1px solid var(--line)}
+  .three div:first-child{border-top:0}
+  section{margin-top:56px}
+}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+
+/* 截圖 */
+.shot{margin:24px 0 0;max-width:46em}
+.shot img{display:block;max-width:100%;height:auto;border:1px solid var(--line);border-radius:10px;background:#fff}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:24px;align-items:start}
+.pair .shot{margin:0;min-width:0}
+.tagb,.taga{display:inline-block;font:600 12px/1 var(--mono);letter-spacing:.06em;padding:5px 9px;border-radius:5px;margin-bottom:10px}
+.tagb{color:var(--bad);background:var(--bad-bg)}
+.taga{color:var(--shared);background:var(--shared-bg)}
+:root{--bad:#b3261e;--bad-bg:#fbe9e7}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bad:#ff8a80;--bad-bg:#3a1c1a}}
+:root[data-theme="dark"]{--bad:#ff8a80;--bad-bg:#3a1c1a}
+.bb{fill:var(--bad-bg);stroke:var(--bad);stroke-width:1.6}
+.lb{fill:none;stroke:var(--bad);stroke-width:1.5}
+.fb{fill:var(--bad)}
+.log{font:400 13.5px/1.7 var(--mono);background:var(--code-bg);color:var(--code-fg);border-radius:10px;padding:16px 20px;overflow-x:auto;margin:0 0 8px;white-space:pre}
+.check{list-style:none;padding:0;margin:8px 0 0;max-width:44em}
+.check li{position:relative;padding:11px 0 11px 34px;border-bottom:1px solid var(--line);margin:0}
+.check li::before{content:"";position:absolute;left:2px;top:17px;width:16px;height:16px;border:1.5px solid var(--fg);border-radius:4px}
+@media (max-width:760px){.pair{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <p class="kicker">JIRA CHAT SDK ADAPTER · 上線排查筆記</p>
+  <h1>bot 只進了一個 space，<br>為什麼還是<span class="hj">管理員</span></h1>
+  <p class="lead">程式寫完、測試全過、金鑰都設好，機器人在 Jira 上卻一句話也不回。這篇記錄把它接上真的 Jira 那一晚遇到的三個問題，以及每一個是怎麼找到、怎麼改、怎麼確認改好的。</p>
+  <p class="lead">機器人本身怎麼寫，寫在另一篇〈一支 bot，Jira 與 Slack 都叫得動〉。這篇只講上線。</p>
+  <div class="meta"><span>套件：@atlassian/jira-chat-sdk-adapter 1.0.0</span><span>Jira Cloud · company-managed space</span><span>2026-12-30</span></div>
+
+  <div class="three">
+    <div><p class="n" style="color:var(--bad)">問題 1</p><b>adapter 拒絕啟動</b><p>webhook 路由回 500。bot 帳號在別的 space 被算成管理員。</p></div>
+    <div><p class="n" style="color:var(--jira)">問題 2</p><b>WebHook 什麼都沒送</b><p>WebHook 是啟用的，但一個事件都沒勾。</p></div>
+    <div><p class="n" style="color:var(--shared)">問題 3</p><b>回答夾了英文</b><p>bot 回話了，但其中一則結尾是「狀態：scheduled」。</p></div>
+  </div>
+</header>
+
+<section id="symptom">
+  <p class="kicker">01 · 現象</p>
+  <h2>webhook 路由回 500</h2>
+  <div class="prose">
+    <p>這支 bot 叫 helper，部署在 Vercel。Jira 的系統 WebHook 會把留言事件送到 <code>/api/webhooks/jira</code>，由 Atlassian 官方的 Jira adapter 驗簽章、轉成訊息，再交給程式。</p>
+    <p>對這條路由送任何請求，回來的都是 500。adapter 丟出的錯誤是：</p>
+  </div>
+  <div class="log">BotAccountError: The bot account has Administer projects on at least one project.
+The adapter refuses to run with admin rights: a prompt-injected comment could use them.
+Remove admin rights and grant the project permissions needed for the bot's comment operations.</div>
+  <p class="note" style="max-width:46em">訊息文字取自 adapter 1.0.0 的原始碼，為了好讀分成三行。</p>
+  <div class="prose">
+    <p>adapter 啟動時會檢查 bot 帳號的權限。帳號有 <em>Administer Jira</em> 或 <em>Administer projects</em>，它就不啟動，而且這個檢查不能關。理由寫在訊息裡：有人可以在留言裡埋指令去誘導模型，bot 帳號若有管理權限，就可能被拿去用。</p>
+    <p>奇怪的是，helper 是一個新建的 service account，只被加進示範用的那一個 space，角色是一般成員（Member）。照設定看，它不該是任何地方的管理員。</p>
+  </div>
+</section>
+
+<section id="why">
+  <p class="kicker">02 · 原因</p>
+  <h2>檢查看的是整個站台，不是 bot 所在的 space</h2>
+  <figure>
+    <div class="scroll">
+    <svg viewBox="0 0 920 330" role="img" aria-label="示意圖：bot 帳號只被加進示範 space，角色是 Member，在那裡不是管理員。但站台上另外兩個 space 的權限方案把 Administer Projects 授權給 Any logged in user，所以 bot 在那兩個 space 也是管理員。adapter 檢查整個站台，只要有一個 space 讓 bot 有管理權限就拒絕啟動。">
+      <defs>
+        <marker id="g1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="fh"/></marker>
+        <marker id="g2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="fb"/></marker>
+        <marker id="g3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="ff"/></marker>
+      </defs>
+      <rect class="bx" x="16" y="130" width="150" height="70" rx="8" stroke-width="2"/>
+      <text class="t" x="91" y="160" text-anchor="middle">helper</text>
+      <text class="s" x="91" y="179" text-anchor="middle">service account</text>
+
+      <rect class="grp" x="226" y="16" width="400" height="298" rx="12"/>
+      <text class="g" x="242" y="38">同一個 JIRA 站台</text>
+
+      <rect class="bh" x="246" y="52" width="360" height="68" rx="6"/>
+      <text class="t fh" x="262" y="78">示範 space</text>
+      <text class="s" x="262" y="98">helper 被加進來，角色 Member → 不是管理員</text>
+
+      <rect class="bb" x="246" y="136" width="360" height="68" rx="6"/>
+      <text class="t fb" x="262" y="162">別的 space A</text>
+      <text class="s" x="262" y="182">Administer Projects 授權給 Any logged in user</text>
+
+      <rect class="bb" x="246" y="220" width="360" height="68" rx="6"/>
+      <text class="t fb" x="262" y="246">別的 space B</text>
+      <text class="s" x="262" y="266">Administer Projects 授權給 Any logged in user</text>
+
+      <line class="lh" x1="166" y1="150" x2="244" y2="92" marker-end="url(#g1)"/>
+      <text class="a" x="176" y="108">加入</text>
+      <line class="lb dash" x1="166" y1="170" x2="244" y2="170" marker-end="url(#g2)"/>
+      <line class="lb dash" x1="166" y1="186" x2="244" y2="250" marker-end="url(#g2)"/>
+      <text class="a" x="91" y="224" text-anchor="middle">沒加入，但能登入</text>
+
+      <rect class="bx" x="700" y="110" width="204" height="110" rx="8" stroke-width="2"/>
+      <text class="t" x="802" y="138" text-anchor="middle">Jira adapter 的啟動檢查</text>
+      <text class="s" x="802" y="160" text-anchor="middle">bot 在站台上任何一個</text>
+      <text class="s" x="802" y="177" text-anchor="middle">space 有管理權限？</text>
+      <text class="t fb" x="802" y="203" text-anchor="middle">有 → 拒絕啟動</text>
+      <line class="ln" x1="626" y1="165" x2="698" y2="165" marker-end="url(#g3)"/>
+      <text class="a" x="662" y="157" text-anchor="middle">查全部</text>
+    </svg>
+    </div>
+    <figcaption>實線是有人明確做的設定，虛線是沒有人做、卻自動成立的權限。紅色的兩個 space 跟這支 bot 完全無關，但 adapter 的檢查不分 space。</figcaption>
+  </figure>
+
+  <div class="prose" style="margin-top:28px">
+    <p>問題出在別的 space 的權限方案。下面是其中一個 space 的方案頁，還沒改之前的樣子：</p>
+  </div>
+  <figure class="shot">
+    <img src="img/01-scheme-before.png" width="711" height="492" alt="Jira 權限方案頁的截圖。方案說明寫著 The permission scheme for Jira Software Free. In Free, any registered user can access and administer this project. Administer Projects 那一列的授權對象有兩個：Space Role atlassian-addons-project-access，以及 Any logged in user。">
+    <figcaption>修改前的權限方案頁。Administer Projects 授權給兩個對象，第二個是 Any logged in user。方案名稱帶有別的 space 的名字，所以用灰色塊遮住了。這張是排查當下截的，解析度較低。</figcaption>
+  </figure>
+  <div class="prose" style="margin-top:20px">
+    <p>方案的說明把來由寫得很清楚：這是 Jira Software Free 的權限方案，在 Free 版，任何註冊使用者都能存取並管理這個 space。站台後來升級，方案原樣遷移了過來（說明裡有遷移日期），這條授權也就留了下來。</p>
+    <p>所以這不是誰設錯了，是 Free 版的預設值。只要站台曾經用過 Free 版，就可能有幾個 space 還帶著它。service account 能登入這個站台，於是在那些 space 自動成了管理員。</p>
+  </div>
+  <div class="callout">
+    <p><strong>要帶走的一件事：</strong>「bot 帳號只加進一個 space」不等於「bot 帳號只在一個 space 有權限」。Any logged in user 這種授權不需要誰把 bot 加進去。</p>
+  </div>
+</section>
+
+<section id="find">
+  <p class="kicker">03 · 找出是哪個 space</p>
+  <h2>讓 bot 自己問 Jira</h2>
+  <div class="prose">
+    <p>錯誤訊息只說「至少一個 project」，沒說是哪一個。站台上的 space 一多，一個一個點開權限頁看就不實際。</p>
+    <p>Jira 有一支 API 可以直接回答這個問題：給它一個權限名稱，它回傳「呼叫者在哪些 space 有這個權限」。用 bot 自己的憑證去問，答案就是 adapter 看到的那一份。所以在 <code>lib/bot.ts</code> 加了一段：adapter 因為這個原因丟錯誤時，順手查一次，把 space 的 key 寫進 log。</p>
+  </div>
+  <p class="file">lib/bot.ts</p>
+<pre><code>export async function handleWebhook(platform, request, waitUntil) {
+  const handler = getBot().webhooks[platform];
+  if (!handler) return new Response(`${platform} adapter is not configured`, { status: 503 });
+  try {
+    return await handler(request, { waitUntil });
+  } catch (error) {
+<span class="hl">    if (error?.code === "BOT_ACCOUNT") await logAdminProjects();</span>    throw error;
+  }
+}
+
+async function logAdminProjects() {
+  try {
+    const { JIRA_EMAIL: email, JIRA_API_TOKEN: token } = process.env;
+    if (!email || !token) return;
+    const baseUrl = await resolveApiBaseUrl({ site: process.env.JIRA_SITE, /* … */ });
+    const response = await fetch(`${baseUrl}/rest/api/3/permissions/project`, {
+      method: "POST",
+      headers: { authorization: `Basic ${/* email:token 的 base64 */}`, "content-type": "application/json" },
+<span class="hl">      body: JSON.stringify({ permissions: ["ADMINISTER_PROJECTS"] }),</span>    });
+    if (!response.ok) {
+      console.error(`[helper] 查不到 bot 有管理權限的 space（HTTP ${response.status}）`);
+      return;
+    }
+    const data = await response.json();
+    const keys = (data.projects ?? []).map((p) =&gt; p.key);
+    console.error(`[helper] bot 帳號在這些 space 有 Administer projects（共 ${keys.length} 個）：${keys.join(", ") || "無"}`);
+  } catch {
+    console.error("[helper] 查詢 bot 的管理權限時失敗");
+  }
+}</code></pre>
+  <p class="note" style="max-width:46em">節錄自 repo，拿掉了型別標註與幾個不影響理解的參數。</p>
+  <div class="prose">
+    <p>部署之後再打一次 webhook 路由，log 多了一行，列出兩個 space 的 key。要查的範圍就只剩這兩個。</p>
+    <p>這段程式留在 repo 裡。它只在 adapter 拒絕啟動時才會跑，平常沒有成本，下次再有 space 被設成這樣，log 會直接說是哪一個。</p>
+  </div>
+</section>
+
+<section id="scope">
+  <p class="kicker">04 · 動手之前</p>
+  <h2>先用唯讀的方式確認三件事</h2>
+  <div class="prose">
+    <p>那兩個 space 是別人在用的。改它們的權限會影響到跟 bot 無關的人，所以先查清楚再動。三件事都只要讀，不用改。</p>
+  </div>
+  <div class="tw"><table>
+    <tr><th>要確認的事</th><th>在哪裡看</th><th>這次看到的</th></tr>
+    <tr><td>Administer Projects 授權給誰</td><td>Space settings → Permissions</td><td>兩個 space 都是 add-on 角色加 Any logged in user</td></tr>
+    <tr><td>這個方案還有哪些 space 在用</td><td>Jira 設定 → Work items → Permission schemes，每個方案旁邊列著使用它的 space</td><td>兩個方案各只有一個 space 在用，改了不會波及別的</td></tr>
+    <tr><td>Administrators 角色裡有誰</td><td>Space settings → People</td><td>一個 space 有兩位，另一個是空的</td></tr>
+  </table></div>
+  <div class="prose" style="margin-top:20px">
+    <p>第三件事決定了改的順序。這兩個方案的 Administer Projects 沒有授權給 Administrators 角色，如果直接把 Any logged in user 拿掉，就只剩全站的 Jira 管理員能管這兩個 space。其中一個 space 的 Administrators 角色還是空的，連指定的人都沒有。</p>
+    <p>還看到一件事：這兩個 space 的 Member 角色也是空的。大家平常建單、編輯、留言，靠的同樣是 Any logged in user。所以只能動 Administer Projects 這一列，其他列一碰，一般使用者就進不來了。</p>
+  </div>
+</section>
+
+<section id="fix">
+  <p class="kicker">05 · 改法</p>
+  <h2>先加再減，只動一列</h2>
+  <ol class="steps">
+    <li><b>Administrators 角色是空的 space，先加一位管理員</b><span>到 Space settings → People，把 space 的負責人加進 Administrators 角色。</span></li>
+    <li><b>在權限方案的 Administer Projects 按 Update，授權給 Space Role：Administrators</b><span>這一步做完，指定的管理員就有了明確的授權，不再靠「任何登入的人」。</span></li>
+    <li><b>同一列按 Remove，只勾 Any logged in user</b><span>對話框會列出這一列現有的所有授權對象，其他兩個不要勾。</span></li>
+    <li><b>另一個 space 的方案做同樣的事</b><span>兩個方案是分開的，要各改一次。</span></li>
+  </ol>
+  <figure class="shot">
+    <img src="img/02-remove-dialog.png" width="640" height="496" alt="Jira 的 Remove for Administer Projects permission 對話框截圖。列出三個授權對象：Space Role atlassian-addons-project-access、Space Role Administrators、Any logged in user。只有 Any logged in user 被勾選。">
+    <figcaption>第 3 步的對話框。Administrators 已經在第 2 步加進來了，這裡只勾 Any logged in user。</figcaption>
+  </figure>
+
+  <div class="pair">
+    <figure class="shot">
+      <span class="tagb">修改前</span>
+      <img src="img/01-scheme-before.png" width="711" height="492" alt="修改前的權限方案頁：Administer Projects 授權給 atlassian-addons-project-access 角色與 Any logged in user。">
+    </figure>
+    <figure class="shot">
+      <span class="taga">修改後</span>
+      <img src="img/03-scheme-after.png" width="800" height="510" alt="修改後的權限方案頁：Administer Projects 授權給 atlassian-addons-project-access 角色與 Administrators 角色，Any logged in user 已經不在。">
+    </figure>
+  </div>
+  <p class="note" style="max-width:46em">同一個方案、同一列。授權對象的數量都是 2，但第二個從 Any logged in user 換成了 Administrators 角色。兩張的方案名稱都遮住了。</p>
+
+  <h3>這個改動影響了誰</h3>
+  <div class="tw"><table>
+    <tr><th>誰</th><th>改之前</th><th>改之後</th></tr>
+    <tr><td>一般使用者</td><td>能建單、編輯、留言，也能改 space 設定</td><td>能建單、編輯、留言，不能改 space 設定</td></tr>
+    <tr><td>Administrators 角色的成員</td><td>管理員</td><td>仍是管理員</td></tr>
+    <tr><td>全站的 Jira 管理員</td><td>管理員</td><td>仍是管理員</td></tr>
+    <tr><td>bot 帳號</td><td>管理員（沒有人想給它）</td><td>不是管理員</td></tr>
+  </table></div>
+  <div class="prose" style="margin-top:16px"><p>要還原的話，在同一列把 Any logged in user 加回去就可以。</p></div>
+
+  <h3>驗證</h3>
+  <div class="prose"><p>權限是即時生效的，不用重新部署。對 webhook 路由送一個沒有簽章的空請求，看回應碼：</p></div>
+<pre><code>curl -s -o /dev/null -w '%{http_code}\n' -X POST https://你的網址/api/webhooks/jira \
+  -H 'content-type: application/json' -d '{}'</code></pre>
+  <div class="tw"><table>
+    <tr><th>回應碼</th><th>意思</th></tr>
+    <tr><td><code>500</code></td><td>adapter 的啟動檢查沒過，去看 log</td></tr>
+    <tr><td><code>401</code></td><td>adapter 已經啟動，只是拒絕了這個沒有簽章的請求。這是正常的</td></tr>
+  </table></div>
+  <div class="prose" style="margin-top:16px"><p>改之前是 500，改完是 401。另外用 API 把兩個方案讀回來確認，Administer Projects 都只剩 add-on 角色與 Administrators。</p></div>
+</section>
+
+<section id="webhook">
+  <p class="kicker">06 · 第二個問題</p>
+  <h2>WebHook 是啟用的，但沒有勾事件</h2>
+  <div class="prose">
+    <p>adapter 啟動了，bot 還是不會回話，因為 Jira 根本沒有把留言送過來。WebHook 的狀態是 Enabled，網址對、Secret 也設了，但 Events 那一欄寫的是 No events selected。</p>
+    <p>建立 WebHook 時如果沒有捲到下面勾事件就存檔，就會是這個狀態。它不會報錯，只是安靜地什麼都不送。</p>
+  </div>
+  <div class="pair">
+    <figure class="shot">
+      <span class="tagb">修改前</span>
+      <img src="img/04-webhook-before.png" width="390" height="307" alt="Jira WebHook 設定頁的截圖：helper-bot 是 ENABLED，URL 指向 api/webhooks/jira，Secret 顯示 Set，Events 顯示 No events selected。">
+      <figcaption>啟用中，但 Events 是空的。這張是排查當下截的，解析度較低。</figcaption>
+    </figure>
+    <figure class="shot">
+      <span class="taga">修改後</span>
+      <img src="img/05-webhook-after.png" width="436" height="560" alt="Jira WebHook 設定頁的截圖：helper-bot 是 ENABLED，Secret 顯示 Set，Events 底下是 Issue related events，JQL 是 project = GATEDEMO，Comment: created。">
+      <figcaption>勾了 Comment 的 created。JQL 把範圍鎖在示範 space。</figcaption>
+    </figure>
+  </div>
+  <div class="prose" style="margin-top:24px">
+    <p>按 Edit，在 Comment 那一欄勾 created，存檔。存完要回頭看兩個地方：Events 有沒有顯示 Comment created，以及 Secret 是不是還顯示 Set。Secret 如果在編輯時被清掉，adapter 會因為驗不過簽章而拒絕所有請求，那就要重新產生一個，並更新環境變數。這次存檔後 Secret 沒有變。</p>
+  </div>
+</section>
+
+<section id="live">
+  <p class="kicker">07 · 實測</p>
+  <h2>第一句話</h2>
+  <div class="prose">
+    <p>在示範工單留言，輸入 @ 並從選單選 helper，問它修正上到測試環境了沒。8 秒後，工單上多了一則留言。</p>
+  </div>
+  <figure class="shot">
+    <img src="img/06-first-answer.png" width="790" height="360" alt="Jira 工單留言的截圖，新的在上。下面是 leo.chiang 在 00:03 的留言：@helper 這個修正上到測試環境了沒？上面是 helper 在 00:04 的回覆：有，已上到測試環境。測試環境 v2.4.1，昨天 15:02 已部署。正式環境 v2.4.1，明天 10:00 排程中。">
+    <figcaption>Jira 的留言預設新的在上，所以要從下往上讀。回答先給結論，再列環境、版本與時間。</figcaption>
+  </figure>
+  <div class="prose" style="margin-top:20px">
+    <p>回答裡的「昨天 15:02」是對的。部署紀錄是 demo 用的假資料，時間用相對日期寫成「今天 15:02 上測試環境」。但這次測試在午夜剛過，今天的 15:02 還沒到，一筆「已部署」的紀錄不能發生在未來，所以程式把它往前挪了一天。15:02 之後再問，它會說「今天 15:02」。</p>
+    <p>接著不加 @，直接追問正式環境什麼時候上。bot 在被 @ 的時候訂閱了這張工單，之後同一張工單的留言都會送到它那裡。5 秒後它回了，而且知道問的是同一張工單。</p>
+  </div>
+</section>
+
+<section id="prompt">
+  <p class="kicker">08 · 第三個問題</p>
+  <h2>回答裡夾了一個英文狀態值</h2>
+  <div class="prose">
+    <p>追問的回答內容是對的，但最後一行是「狀態：scheduled」。部署紀錄的工具回傳的狀態值是英文（<code>deployed</code>、<code>scheduled</code>、<code>rolled_back</code>），第一則回答裡模型自己把它說成了「排程中」，第二則卻原樣貼了出來。</p>
+    <p>提示詞原本只規定了環境名稱要說中文，沒有提到狀態。補上一條：</p>
+  </div>
+  <p class="file">lib/agent.ts（提示詞的規則 4，原文是同一行，這裡換行是為了好讀）</p>
+<pre><code>4. 時間用台北時間，並說成「今天 15:02」「明天 10:00」這種好讀的講法。
+staging 說成「測試環境」，production 說成「正式環境」。
+<span class="hl">部署狀態也一律說中文：deployed 說成「已部署」，scheduled 說成「已排程」，</span><span class="hl">rolled_back 說成「已退版」；回答裡不要出現這些英文狀態值。</span></code></pre>
+  <div class="prose"><p>部署之後，在同一張工單再問一次同樣的問題：</p></div>
+  <figure class="shot">
+    <img src="img/07-followup.png" width="790" height="490" alt="Jira 工單留言的截圖，新的在上。最下面是 helper 在 00:04 的回覆：明天 10:00。正式環境 v2.4.1，排程在明天 10:00。狀態：scheduled。中間是 leo.chiang 在 00:07 再問一次：正式環境預計什麼時候？最上面是 helper 在 00:07 的回覆：明天 10:00。">
+    <figcaption>從下往上讀。最下面是調整前的回答，結尾有「狀態：scheduled」。最上面是調整後，同一個問題的回答。</figcaption>
+  </figure>
+  <div class="callout">
+    <p><strong>這個結果證明的比看起來少。</strong>調整後的回答沒有英文，但它也沒有提到狀態，只回了一句結論。這條規則有沒有效，要問一個會讓它講到狀態的問題才知道，而且一則回答不算驗證。這一項目前只能說「沒有再出現」，不能說「修好了」。</p>
+  </div>
+</section>
+
+<section id="checklist">
+  <p class="kicker">09 · 檢查清單</p>
+  <h2>下次接 Jira adapter 之前先看這幾項</h2>
+  <ul class="check">
+    <li><b>站台有沒有用過 Free 版。</b>有的話，到 Permission schemes 找說明裡寫著「Jira Software Free」的方案，看 Administer Projects 那一列。</li>
+    <li><b>不要只看 bot 所在的 space。</b>adapter 自己是用 <code>GET /mypermissions</code> 檢查的。要知道是哪個 space，用 bot 的憑證呼叫 <code>POST /rest/api/3/permissions/project</code>，查它在哪些 space 有 <code>ADMINISTER_PROJECTS</code>。結果應該是空的。</li>
+    <li><b>改權限方案之前，先看它被哪些 space 使用。</b>方案可以共用，改一個可能動到好幾個 space。</li>
+    <li><b>拿掉一個授權之前，先確認有別的授權接手。</b>先加 Administrators 角色，確認角色裡有人，再拿掉 Any logged in user。</li>
+    <li><b>只動需要動的那一列。</b>其他權限也開給 Any logged in user 的話，那是另一個決定，不要順手改。</li>
+    <li><b>WebHook 存檔後回頭看摘要。</b>Events 不是 No events selected，Secret 仍是 Set。</li>
+    <li><b>用回應碼分辨問題在哪一層。</b>500 是 adapter 沒啟動；401 是啟動了但簽章不對；兩個都不是、bot 卻沒回，再去看事件有沒有送出來。</li>
+  </ul>
+</section>
+
+<section id="status">
+  <p class="kicker">10 · 現在的狀態</p>
+  <h2>做到哪裡</h2>
+  <div class="callout">
+    <p>Jira 這一邊已經接通：在工單 @helper 會回，不加 @ 追問也會回。兩個別的 space 的 Administer Projects 改成了只授權給 Administrators 角色。</p>
+    <p>還沒做的：提示詞那條規則只看過一則回答；Slack 那一邊的 app 還沒建立，所以「同一份程式在 Slack 也能回」這件事，目前只有測試證明，沒有在真的頻道上跑過。</p>
+  </div>
+</section>
+
+<footer>
+  <p>截圖都是實際的 Jira Cloud 畫面：修改前的畫面與對話框是排查當下截的，修改後的畫面與工單留言是事後重新截的。兩張權限方案截圖遮住了方案名稱，其餘沒有修改。程式碼在 <a href="https://github.com/leorepro/helper-bot">github.com/leorepro/helper-bot</a>。依據：<a href="https://www.npmjs.com/package/@atlassian/jira-chat-sdk-adapter">@atlassian/jira-chat-sdk-adapter</a> 1.0.0 的 README。</p>
+</footer>
+
+</main>
+</body>
+</html>
